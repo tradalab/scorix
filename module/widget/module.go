@@ -25,6 +25,7 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[widget] loading (v%s)", m.Version()))
 	module.Expose(m, "SetTimeline", ctx.IPC)
 	module.Expose(m, "RequestPin", ctx.IPC)
+	module.Expose(m, "SetTheme", ctx.IPC)
 	return nil
 }
 
@@ -59,6 +60,8 @@ type Cell struct {
 	Accent bool  `json:"accent,omitempty"`
 	// URL is what a tap on the cell opens the app on; empty, the tap opens the timeline's URL.
 	URL string `json:"url,omitempty"`
+	// Highlight fills the cell with the accent color, a stronger mark than Accent.
+	Highlight bool `json:"highlight,omitempty"`
 }
 
 type Timeline struct {
@@ -123,13 +126,33 @@ func (m *Module) RequestPin(ctx context.Context, p Pin) (string, error) {
 	return "ok", nil
 }
 
+type Theme struct {
+	// Theme is light, dark or system.
+	Theme string `json:"theme"`
+}
+
+// SetTheme draws every widget of the app light or dark whatever the system is, or back as the
+// system is; it is stored, so an app sets it when its own theme changes. Android 12 and later.
+// JS: scorix.invoke("mod:widget:SetTheme", { theme: "dark" })
+func (m *Module) SetTheme(ctx context.Context, t Theme) (string, error) {
+	switch t.Theme {
+	case "light", "dark", "system":
+	default:
+		return "", fault.New("invalid_request", fmt.Sprintf("theme %q must be light, dark or system", t.Theme))
+	}
+	if _, err := hostapi.Widget.SetTheme(ctx, &hostapi.WidgetTheme{Theme: t.Theme}); err != nil {
+		return "", mapErr(err)
+	}
+	return "ok", nil
+}
+
 func entry(e Entry) hostapi.WidgetEntry {
 	h := hostapi.WidgetEntry{AtMs: e.At, Caption: e.Caption, Title: e.Title, Text: e.Text, Accent: e.Accent}
 	for _, r := range e.Rows {
 		h.Rows = append(h.Rows, hostapi.WidgetRow{Label: r.Label, Value: r.Value, Accent: r.Accent})
 	}
 	for _, c := range e.Cells {
-		h.Cells = append(h.Cells, hostapi.WidgetCell{Text: c.Text, Sub: c.Sub, AtMs: c.At, Muted: c.Muted, Accent: c.Accent, Url: c.URL})
+		h.Cells = append(h.Cells, hostapi.WidgetCell{Text: c.Text, Sub: c.Sub, AtMs: c.At, Muted: c.Muted, Accent: c.Accent, Url: c.URL, Highlight: c.Highlight})
 	}
 	return h
 }

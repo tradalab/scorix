@@ -5,12 +5,15 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 
 internal class NotificationPlugin : NotificationPluginBase() {
     override fun show(req: NotificationContent, reply: Reply<Empty>) = withPermission(reply) { c ->
@@ -39,6 +42,79 @@ internal class NotificationPlugin : NotificationPluginBase() {
         }
     }
 
+    override fun add(req: NotificationSchedule, reply: Reply<Empty>) {
+        val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
+        if (!NotificationAlarm.declared(c)) {
+            return reply.reject("unavailable", "the app's manifest lacks dev.scorix.NotificationAlarm: run scorix mobile sync with the notification module on")
+        }
+        withPermission(reply) {
+            if (!it.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                return@withPermission reply.reject("denied", "notifications are off for this app")
+            }
+            NotificationAlarm.add(it, req.items)
+            reply.resolve(Empty())
+        }
+    }
+
+    override fun cancel(req: NotificationKeys, reply: Reply<Empty>) {
+        val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
+        NotificationAlarm.cancel(c, req.keys.toSet())
+        val nm = c.getSystemService(NotificationManager::class.java)
+        for (k in req.keys) nm.cancel(k, 0)
+        reply.resolve(Empty())
+    }
+
+    override fun pending(req: Empty, reply: Reply<NotificationSchedule>) {
+        val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
+        reply.resolve(NotificationSchedule(NotificationAlarm.pending(c)))
+    }
+
+    override fun delivery(req: Empty, reply: Reply<NotificationDelivery>) {
+        val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
+        val unrestricted = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
+        reply.resolve(NotificationDelivery(
+            enabled = c.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+            exactAlarms = NotificationAlarm.exactAllowed(c),
+            unrestricted = unrestricted,
+        ))
+    }
+
+    override fun openSettings(req: NotificationSettings, reply: Reply<Empty>) {
+        val a = ScorixHost.currentActivity() ?: return reply.reject("unavailable", "no activity is showing")
+        val pkg = Uri.parse("package:${a.packageName}")
+        val intent = when (req.page) {
+            "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, a.packageName)
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+            }
+            "exact_alarms" -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    return reply.reject("unavailable", "exact alarms need no setting before Android 12")
+                }
+                if (!declares(a, Manifest.permission.SCHEDULE_EXACT_ALARM)) {
+                    return reply.reject(
+                        "unavailable",
+                        "the app does not declare exact alarms: add <uses-permission android:name=\"android.permission.SCHEDULE_EXACT_ALARM\" /> to its AndroidManifest.xml",
+                    )
+                }
+                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
+            }
+            "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            else -> return reply.reject("invalid_request", "page must be notifications, exact_alarms or battery")
+        }
+        try {
+            a.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            return reply.reject("unavailable", "this device has no ${req.page} settings page")
+        }
+        reply.resolve(Empty())
+    }
+
+    private fun declares(c: Context, permission: String) =
+        c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.contains(permission) == true
+
     private fun withPermission(reply: Reply<Empty>, then: (Context) -> Unit) {
         val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
         // Also run from the permission callback, outside the host's catch, where a throw kills the app.
@@ -48,9 +124,7 @@ internal class NotificationPlugin : NotificationPluginBase() {
         ) {
             return guarded()
         }
-        val declared = c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_PERMISSIONS)
-            .requestedPermissions?.contains(Manifest.permission.POST_NOTIFICATIONS) == true
-        if (!declared) {
+        if (!declares(c, Manifest.permission.POST_NOTIFICATIONS)) {
             return reply.reject(
                 "unavailable",
                 "the app does not declare notifications: add <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" /> to its AndroidManifest.xml",

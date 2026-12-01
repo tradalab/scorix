@@ -127,6 +127,23 @@ extension BrowserPluginBase {
     }
 }
 
+/// The `review` plugin, implemented as ReviewPlugin.
+protocol ReviewPluginBase: ScorixPlugin {
+    /// Shows Play's in-app review sheet, or opens the store listing when the sheet cannot appear.
+    func request(_ req: Empty, reply: Reply<ReviewOutcome>)
+}
+
+extension ReviewPluginBase {
+    var name: String { "review" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "request": request(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "review has no method \(method)")
+        }
+    }
+}
+
 /// The `share` plugin, implemented as SharePlugin.
 protocol SharePluginBase: ScorixPlugin {
     func share(_ req: ShareContent, reply: Reply<Empty>)
@@ -198,6 +215,16 @@ protocol NotificationPluginBase: ScorixPlugin {
     func show(_ req: NotificationContent, reply: Reply<Empty>)
     /// Replaces every pending one, and outlives the process and a reboot. An empty list cancels them all without asking for the permission; a time already past is dropped.
     func schedule(_ req: NotificationSchedule, reply: Reply<Empty>)
+    /// Adds to the pending ones, replacing any of the same key; asks for the permission like Show.
+    func add(_ req: NotificationSchedule, reply: Reply<Empty>)
+    /// Drops the pending ones of these keys; an unknown key is skipped.
+    func cancel(_ req: NotificationKeys, reply: Reply<Empty>)
+    /// What is still to come, soonest first; it is read back from storage after a restart.
+    func pending(_ req: Empty, reply: Reply<NotificationSchedule>)
+    /// Whether a scheduled one can arrive on time, without asking for anything.
+    func delivery(_ req: Empty, reply: Reply<NotificationDelivery>)
+    /// Opens the system settings page named by page; rejects unavailable when the device has none.
+    func openSettings(_ req: NotificationSettings, reply: Reply<Empty>)
 }
 
 extension NotificationPluginBase {
@@ -207,6 +234,11 @@ extension NotificationPluginBase {
         switch method {
         case "show": show(NotificationContent(json: args), reply: Reply(call) { $0.toJSON() })
         case "schedule": schedule(NotificationSchedule(json: args), reply: Reply(call) { $0.toJSON() })
+        case "add": add(NotificationSchedule(json: args), reply: Reply(call) { $0.toJSON() })
+        case "cancel": cancel(NotificationKeys(json: args), reply: Reply(call) { $0.toJSON() })
+        case "pending": pending(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "delivery": delivery(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "openSettings": openSettings(NotificationSettings(json: args), reply: Reply(call) { $0.toJSON() })
         default: call.reject("no_method", "notification has no method \(method)")
         }
     }
@@ -218,6 +250,8 @@ protocol WidgetPluginBase: ScorixPlugin {
     func setTimeline(_ req: WidgetTimeline, reply: Reply<Empty>)
     /// Asks the launcher to place one widget of the kind; the user confirms in the launcher's own dialog.
     func requestPin(_ req: WidgetKind, reply: Reply<Empty>)
+    /// Draws every widget light, dark or as the system is, from Android 12; stored across restarts.
+    func setTheme(_ req: WidgetTheme, reply: Reply<Empty>)
 }
 
 extension WidgetPluginBase {
@@ -227,7 +261,27 @@ extension WidgetPluginBase {
         switch method {
         case "setTimeline": setTimeline(WidgetTimeline(json: args), reply: Reply(call) { $0.toJSON() })
         case "requestPin": requestPin(WidgetKind(json: args), reply: Reply(call) { $0.toJSON() })
+        case "setTheme": setTheme(WidgetTheme(json: args), reply: Reply(call) { $0.toJSON() })
         default: call.reject("no_method", "widget has no method \(method)")
+        }
+    }
+}
+
+/// The `locale` plugin, implemented as LocalePlugin.
+protocol LocalePluginBase: ScorixPlugin {
+    func get(_ req: Empty, reply: Reply<AppLocale>)
+    /// An empty language follows the system again. Below Android 13 it does nothing.
+    func set(_ req: AppLocale, reply: Reply<Empty>)
+}
+
+extension LocalePluginBase {
+    var name: String { "locale" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "get": get(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "set": set(AppLocale(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "locale has no method \(method)")
         }
     }
 }
@@ -246,6 +300,26 @@ extension CapturePluginBase {
         case "page": page(Empty(json: args), reply: Reply(call) { $0.toJSON() })
         default: call.reject("no_method", "capture has no method \(method)")
         }
+    }
+}
+
+struct AppLocale {
+    var language: String = ""
+    var supported: Bool = false
+}
+
+extension AppLocale {
+    init(json o: [String: Any]) {
+        self.init()
+        language = o["language"] as? String ?? ""
+        supported = o["supported"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "language": language,
+            "supported": supported,
+        ]
     }
 }
 
@@ -732,6 +806,46 @@ extension NotificationContent {
     }
 }
 
+struct NotificationDelivery {
+    var enabled: Bool = false
+    var exactAlarms: Bool = false
+    var unrestricted: Bool = false
+}
+
+extension NotificationDelivery {
+    init(json o: [String: Any]) {
+        self.init()
+        enabled = o["enabled"] as? Bool ?? false
+        exactAlarms = o["exact_alarms"] as? Bool ?? false
+        unrestricted = o["unrestricted"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "enabled": enabled,
+            "exact_alarms": exactAlarms,
+            "unrestricted": unrestricted,
+        ]
+    }
+}
+
+struct NotificationKeys {
+    var keys: [String] = []
+}
+
+extension NotificationKeys {
+    init(json o: [String: Any]) {
+        self.init()
+        keys = (o["keys"] as? [Any] ?? []).map { $0 as? String ?? "" }
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "keys": keys,
+        ]
+    }
+}
+
 struct NotificationSchedule {
     var items: [ScheduledNotification] = []
 }
@@ -745,6 +859,23 @@ extension NotificationSchedule {
     func toJSON() -> [String: Any] {
         [
             "items": items.map { $0.toJSON() },
+        ]
+    }
+}
+
+struct NotificationSettings {
+    var page: String = ""
+}
+
+extension NotificationSettings {
+    init(json o: [String: Any]) {
+        self.init()
+        page = o["page"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "page": page,
         ]
     }
 }
@@ -864,6 +995,23 @@ extension Position {
     }
 }
 
+struct ReviewOutcome {
+    var shown: String = ""
+}
+
+extension ReviewOutcome {
+    init(json o: [String: Any]) {
+        self.init()
+        shown = o["shown"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "shown": shown,
+        ]
+    }
+}
+
 struct ScheduledNotification {
     var atMs: Int = 0
     var content: NotificationContent = NotificationContent()
@@ -969,6 +1117,7 @@ struct WidgetCell {
     var muted: Bool = false
     var accent: Bool = false
     var url: String = ""
+    var highlight: Bool = false
 }
 
 extension WidgetCell {
@@ -980,6 +1129,7 @@ extension WidgetCell {
         muted = o["muted"] as? Bool ?? false
         accent = o["accent"] as? Bool ?? false
         url = o["url"] as? String ?? ""
+        highlight = o["highlight"] as? Bool ?? false
     }
 
     func toJSON() -> [String: Any] {
@@ -990,6 +1140,7 @@ extension WidgetCell {
             "muted": muted,
             "accent": accent,
             "url": url,
+            "highlight": highlight,
         ]
     }
 }
@@ -1065,6 +1216,23 @@ extension WidgetRow {
             "label": label,
             "value": value,
             "accent": accent,
+        ]
+    }
+}
+
+struct WidgetTheme {
+    var theme: String = ""
+}
+
+extension WidgetTheme {
+    init(json o: [String: Any]) {
+        self.init()
+        theme = o["theme"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "theme": theme,
         ]
     }
 }

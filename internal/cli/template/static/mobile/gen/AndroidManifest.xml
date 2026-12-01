@@ -8,9 +8,13 @@
     <!-- Alarms do not survive a reboot; the receivers below arm them again. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 {{- end }}
-{{- if or .Schemes .Notifications .Widgets }}
+{{- if or .Schemes .Notifications .Widgets .MediaAutoplay }}
 
     <application>
+{{- if .MediaAutoplay }}
+        <!-- android.media_playback_requires_user_gesture: false. -->
+        <meta-data android:name="dev.scorix.media.requiresUserGesture" android:value="false" />
+{{- end }}
 {{- if .Schemes }}
         <!-- app.protocols: a tapped link reaches Go as a deep link. -->
         <{{ .Tag }} android:name="{{ .Launcher }}">

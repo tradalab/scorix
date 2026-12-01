@@ -130,6 +130,21 @@ internal abstract class BrowserPluginBase : ScorixPlugin {
     }
 }
 
+/** The `review` plugin, implemented as ReviewPlugin. */
+internal abstract class ReviewPluginBase : ScorixPlugin {
+    final override val name = "review"
+
+    /** Shows Play's in-app review sheet, or opens the store listing when the sheet cannot appear. */
+    abstract fun request(req: Empty, reply: Reply<ReviewOutcome>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "request" -> request(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "review has no method $method")
+        }
+    }
+}
+
 /** The `share` plugin, implemented as SharePlugin. */
 internal abstract class SharePluginBase : ScorixPlugin {
     final override val name = "share"
@@ -207,10 +222,30 @@ internal abstract class NotificationPluginBase : ScorixPlugin {
     /** Replaces every pending one, and outlives the process and a reboot. An empty list cancels them all without asking for the permission; a time already past is dropped. */
     abstract fun schedule(req: NotificationSchedule, reply: Reply<Empty>)
 
+    /** Adds to the pending ones, replacing any of the same key; asks for the permission like Show. */
+    abstract fun add(req: NotificationSchedule, reply: Reply<Empty>)
+
+    /** Drops the pending ones of these keys; an unknown key is skipped. */
+    abstract fun cancel(req: NotificationKeys, reply: Reply<Empty>)
+
+    /** What is still to come, soonest first; it is read back from storage after a restart. */
+    abstract fun pending(req: Empty, reply: Reply<NotificationSchedule>)
+
+    /** Whether a scheduled one can arrive on time, without asking for anything. */
+    abstract fun delivery(req: Empty, reply: Reply<NotificationDelivery>)
+
+    /** Opens the system settings page named by page; rejects unavailable when the device has none. */
+    abstract fun openSettings(req: NotificationSettings, reply: Reply<Empty>)
+
     final override fun call(method: String, args: JSONObject, call: PluginCall) {
         when (method) {
             "show" -> show(NotificationContent.fromJson(args), Reply(call) { it.toJson() })
             "schedule" -> schedule(NotificationSchedule.fromJson(args), Reply(call) { it.toJson() })
+            "add" -> add(NotificationSchedule.fromJson(args), Reply(call) { it.toJson() })
+            "cancel" -> cancel(NotificationKeys.fromJson(args), Reply(call) { it.toJson() })
+            "pending" -> pending(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "delivery" -> delivery(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "openSettings" -> openSettings(NotificationSettings.fromJson(args), Reply(call) { it.toJson() })
             else -> call.reject("no_method", "notification has no method $method")
         }
     }
@@ -226,11 +261,33 @@ internal abstract class WidgetPluginBase : ScorixPlugin {
     /** Asks the launcher to place one widget of the kind; the user confirms in the launcher's own dialog. */
     abstract fun requestPin(req: WidgetKind, reply: Reply<Empty>)
 
+    /** Draws every widget light, dark or as the system is, from Android 12; stored across restarts. */
+    abstract fun setTheme(req: WidgetTheme, reply: Reply<Empty>)
+
     final override fun call(method: String, args: JSONObject, call: PluginCall) {
         when (method) {
             "setTimeline" -> setTimeline(WidgetTimeline.fromJson(args), Reply(call) { it.toJson() })
             "requestPin" -> requestPin(WidgetKind.fromJson(args), Reply(call) { it.toJson() })
+            "setTheme" -> setTheme(WidgetTheme.fromJson(args), Reply(call) { it.toJson() })
             else -> call.reject("no_method", "widget has no method $method")
+        }
+    }
+}
+
+/** The `locale` plugin, implemented as LocalePlugin. */
+internal abstract class LocalePluginBase : ScorixPlugin {
+    final override val name = "locale"
+
+    abstract fun get(req: Empty, reply: Reply<AppLocale>)
+
+    /** An empty language follows the system again. Below Android 13 it does nothing. */
+    abstract fun set(req: AppLocale, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "get" -> get(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "set" -> set(AppLocale.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "locale has no method $method")
         }
     }
 }
@@ -247,6 +304,22 @@ internal abstract class CapturePluginBase : ScorixPlugin {
             "page" -> page(Empty.fromJson(args), Reply(call) { it.toJson() })
             else -> call.reject("no_method", "capture has no method $method")
         }
+    }
+}
+
+internal data class AppLocale(
+    val language: String = "",
+    val supported: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("language", language)
+        .put("supported", supported)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AppLocale(
+            language = o.optString("language"),
+            supported = o.optBoolean("supported"),
+        )
     }
 }
 
@@ -639,6 +712,38 @@ internal data class NotificationContent(
     }
 }
 
+internal data class NotificationDelivery(
+    val enabled: Boolean = false,
+    val exactAlarms: Boolean = false,
+    val unrestricted: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("exact_alarms", exactAlarms)
+        .put("unrestricted", unrestricted)
+
+    companion object {
+        fun fromJson(o: JSONObject) = NotificationDelivery(
+            enabled = o.optBoolean("enabled"),
+            exactAlarms = o.optBoolean("exact_alarms"),
+            unrestricted = o.optBoolean("unrestricted"),
+        )
+    }
+}
+
+internal data class NotificationKeys(
+    val keys: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("keys", JSONArray().apply { keys.forEach { put(it) } })
+
+    companion object {
+        fun fromJson(o: JSONObject) = NotificationKeys(
+            keys = o.optJSONArray("keys")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
+        )
+    }
+}
+
 internal data class NotificationSchedule(
     val items: List<ScheduledNotification> = emptyList(),
 ) {
@@ -648,6 +753,19 @@ internal data class NotificationSchedule(
     companion object {
         fun fromJson(o: JSONObject) = NotificationSchedule(
             items = o.optJSONArray("items")?.let { a -> List(a.length()) { ScheduledNotification.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+        )
+    }
+}
+
+internal data class NotificationSettings(
+    val page: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("page", page)
+
+    companion object {
+        fun fromJson(o: JSONObject) = NotificationSettings(
+            page = o.optString("page"),
         )
     }
 }
@@ -747,6 +865,19 @@ internal data class Position(
     }
 }
 
+internal data class ReviewOutcome(
+    val shown: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("shown", shown)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ReviewOutcome(
+            shown = o.optString("shown"),
+        )
+    }
+}
+
 internal data class ScheduledNotification(
     val atMs: Long = 0L,
     val content: NotificationContent = NotificationContent(),
@@ -836,6 +967,7 @@ internal data class WidgetCell(
     val muted: Boolean = false,
     val accent: Boolean = false,
     val url: String = "",
+    val highlight: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("text", text)
@@ -844,6 +976,7 @@ internal data class WidgetCell(
         .put("muted", muted)
         .put("accent", accent)
         .put("url", url)
+        .put("highlight", highlight)
 
     companion object {
         fun fromJson(o: JSONObject) = WidgetCell(
@@ -853,6 +986,7 @@ internal data class WidgetCell(
             muted = o.optBoolean("muted"),
             accent = o.optBoolean("accent"),
             url = o.optString("url"),
+            highlight = o.optBoolean("highlight"),
         )
     }
 }
@@ -916,6 +1050,19 @@ internal data class WidgetRow(
             label = o.optString("label"),
             value = o.optString("value"),
             accent = o.optBoolean("accent"),
+        )
+    }
+}
+
+internal data class WidgetTheme(
+    val theme: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("theme", theme)
+
+    companion object {
+        fun fromJson(o: JSONObject) = WidgetTheme(
+            theme = o.optString("theme"),
         )
     }
 }

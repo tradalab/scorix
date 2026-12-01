@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONException
 
@@ -46,6 +47,32 @@ class NotificationAlarm : BroadcastReceiver() {
         }
 
         @Synchronized
+        fun add(c: Context, items: List<ScheduledNotification>) {
+            val keys = items.map { it.content.key }.filter { it.isNotEmpty() }.toSet()
+            val now = System.currentTimeMillis()
+            val rest = postDue(c, load(c)).filter { it.content.key.isEmpty() || it.content.key !in keys } +
+                items.filter { it.atMs > now }
+            save(c, rest)
+            arm(c, rest)
+        }
+
+        @Synchronized
+        fun cancel(c: Context, keys: Set<String>) {
+            val rest = load(c).filter { it.content.key !in keys }
+            save(c, rest)
+            arm(c, rest)
+        }
+
+        @Synchronized
+        fun pending(c: Context): List<ScheduledNotification> {
+            val now = System.currentTimeMillis()
+            return load(c).filter { it.atMs > now }.sortedBy { it.atMs }
+        }
+
+        fun exactAllowed(c: Context) = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+        @Synchronized
         private fun fire(c: Context) {
             val rest = postDue(c, load(c))
             save(c, rest)
@@ -71,7 +98,12 @@ class NotificationAlarm : BroadcastReceiver() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val at = items.minOfOrNull { it.atMs } ?: return am.cancel(pi)
-            // Inexact on purpose: an exact alarm needs a permission Play reviews per app.
+            if (exactAllowed(c)) {
+                try {
+                    return am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                } catch (_: SecurityException) {
+                }
+            }
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         }
 

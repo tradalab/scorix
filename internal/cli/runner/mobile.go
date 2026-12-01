@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/tradalab/scorix/internal/cli/template"
+	"gopkg.in/yaml.v3"
 )
 
 // The host library is recopied from go.mod's scorix on every sync because the
@@ -95,6 +96,12 @@ func MobileBuild(ctx context.Context, opt MobileOptions) error {
 
 func MobileDev(ctx context.Context, opt MobileOptions) error {
 	return mobileRun(opt, "mobile dev", func(res *MobileResult) error { return mobileDev(ctx, opt, res) })
+}
+
+// MobileInstall builds a debug APK for the device mobile dev would pick, USB or Wi-Fi, and
+// installs it there without starting it.
+func MobileInstall(ctx context.Context, opt MobileOptions) error {
+	return mobileRun(opt, "mobile install", func(res *MobileResult) error { return mobileInstall(ctx, opt, res) })
 }
 
 func mobileRun(opt MobileOptions, command string, run func(*MobileResult) error) error {
@@ -349,40 +356,59 @@ func gradleCommand(dir string) (string, error) {
 	return "", exitErrorf(ExitMissing, "missing_prerequisite", "no gradlew in %s and no gradle in PATH - install Gradle >= %s, then `gradle wrapper` there", dir, androidGradleVersion)
 }
 
+func mobileInstall(ctx context.Context, opt MobileOptions, res *MobileResult) error {
+	if opt.Platform == "ios" {
+		return exitErrorf(ExitUsage, "usage", "mobile install ios is not there yet; build with --simulator and install it with xcrun simctl install")
+	}
+	_, err := buildAndInstall(ctx, opt, res)
+	return err
+}
+
+func buildAndInstall(ctx context.Context, opt MobileOptions, res *MobileResult) (func(args ...string) *exec.Cmd, error) {
+	opt.Release, opt.Bundle = false, false
+	adbRun, err := systemADB()
+	if err != nil {
+		return nil, err
+	}
+	target, err := resolveDevice(ctx, adbRun, opt.Device)
+	if err != nil {
+		return nil, err
+	}
+	opt.Device = target.Serial
+	opt.ABIs = deviceABIs(opt.ABIs, target)
+	fmt.Printf("==> Device %s (%s, %s)\n", target.Name, target.Serial, target.ABI)
+	if err := mobileBuild(ctx, opt, res); err != nil {
+		return nil, err
+	}
+	dev, err := deviceCmd(ctx, opt.Device)
+	if err != nil {
+		return nil, err
+	}
+	appID, err := apkAppID(ctx, res.Output, filepath.Dir(res.Project), true)
+	if err != nil {
+		return nil, err
+	}
+	res.AppID = appID
+	return dev, installAPK(dev, res.Output, appID)
+}
+
+func deviceABIs(asked []string, target DeviceRecord) []string {
+	if len(asked) == 0 && slices.ContainsFunc(androidABIs, func(a androidABI) bool { return a.Name == target.ABI }) {
+		return []string{target.ABI}
+	}
+	return asked
+}
+
 func mobileDev(ctx context.Context, opt MobileOptions, res *MobileResult) error {
 	if opt.Platform == "ios" {
 		return exitErrorf(ExitUsage, "usage", "mobile dev ios is not there yet; build with --simulator and install it with xcrun simctl install")
 	}
-	opt.Release, opt.Bundle = false, false
-	adbRun, err := systemADB()
+	dev, err := buildAndInstall(ctx, opt, res)
 	if err != nil {
 		return err
 	}
-	target, err := resolveDevice(ctx, adbRun, opt.Device)
-	if err != nil {
-		return err
-	}
-	opt.Device = target.Serial
-	if len(opt.ABIs) == 0 && slices.ContainsFunc(androidABIs, func(a androidABI) bool { return a.Name == target.ABI }) {
-		opt.ABIs = []string{target.ABI}
-	}
-	fmt.Printf("==> Device %s (%s, %s)\n", target.Name, target.Serial, target.ABI)
-	if err := mobileBuild(ctx, opt, res); err != nil {
-		return err
-	}
-	dev, err := deviceCmd(ctx, opt.Device)
-	if err != nil {
-		return err
-	}
+	appID := res.AppID
 	root := filepath.Dir(res.Project)
-	appID, err := apkAppID(ctx, res.Output, root, true)
-	if err != nil {
-		return err
-	}
-	res.AppID = appID
-	if err := installAPK(dev, res.Output, appID); err != nil {
-		return err
-	}
 
 	devURL := opt.DevURL
 	if devURL == "" && fileExists(filepath.Join(root, "shell", "package.json")) {
@@ -603,12 +629,17 @@ type AndroidConfig struct {
 	DebugIDSuffix *string `yaml:"debug_id_suffix"`
 	// Widgets are the home-screen widgets the launcher lists, read when the widget module is on.
 	Widgets []AndroidWidget `yaml:"widgets"`
+	// MediaPlaybackRequiresUserGesture false lets a page play audio and video without a tap first.
+	MediaPlaybackRequiresUserGesture *bool `yaml:"media_playback_requires_user_gesture"`
 }
 
 type AndroidWidget struct {
 	// ID is the kind SetTimeline names, and what the generated provider class is named after.
 	ID    string `yaml:"id"`
 	Label string `yaml:"label"`
+	// Labels are the label per language, set by writing label as a map such as {en: Today, vi: Hôm nay};
+	// its default key, else its first, is also Label.
+	Labels []WidgetLabel `yaml:"-"`
 	// Layout is "card" (the default) or "clock", which rearrange themselves as the widget is resized, or "grid".
 	Layout string `yaml:"layout"`
 	// Size is the cells the widget takes when placed, as WxH: 2x2 unless set, 4x4 for a grid.
@@ -618,14 +649,61 @@ type AndroidWidget struct {
 	Preview string `yaml:"preview"`
 }
 
+type WidgetLabel struct {
+	Lang, Text string
+}
+
+func (w *AndroidWidget) UnmarshalYAML(n *yaml.Node) error {
+	type plain AndroidWidget
+	rest, label := *n, &yaml.Node{}
+	rest.Content = nil
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "label" {
+			label = n.Content[i+1]
+			continue
+		}
+		rest.Content = append(rest.Content, n.Content[i], n.Content[i+1])
+	}
+	if err := rest.Decode((*plain)(w)); err != nil {
+		return err
+	}
+	switch label.Kind {
+	case 0:
+	case yaml.ScalarNode:
+		w.Label = label.Value
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(label.Content); i += 2 {
+			k, v := label.Content[i], label.Content[i+1]
+			if v.Kind != yaml.ScalarNode {
+				return fmt.Errorf("line %d: android.widgets label %s must be text", v.Line, k.Value)
+			}
+			w.Labels = append(w.Labels, WidgetLabel{Lang: k.Value, Text: v.Value})
+		}
+		for _, l := range w.Labels {
+			if l.Lang == "default" {
+				w.Label = l.Text
+			}
+		}
+		if w.Label == "" && len(w.Labels) > 0 {
+			w.Label = w.Labels[0].Text
+		}
+	default:
+		return fmt.Errorf("line %d: android.widgets label must be text or a map of language to text", label.Line)
+	}
+	return nil
+}
+
 type androidWidget struct {
 	ID, Label, Layout, Class, Preview             string
 	Width, Height, MinWidth, MinHeight, MinResize int
+	Default                                       string
+	Labels                                        []WidgetLabel
 }
 
 var (
 	widgetIDRe   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	widgetSizeRe = regexp.MustCompile(`^([1-6])x([1-6])$`)
+	widgetLangRe = regexp.MustCompile(`^([a-z]{2,3})(?:-r?([A-Z]{2}))?$`)
 	pngSignature = []byte("\x89PNG\r\n\x1a\n")
 )
 
@@ -684,9 +762,64 @@ func androidWidgets(root string, cfg *ProjectConfig, on bool) ([]androidWidget, 
 			return nil, err
 		}
 		w.Label = label.String()
+		if len(d.Labels) > 0 {
+			w.Label, w.Default = "@string/scorix_widget_label_"+d.ID, androidString(d.Label)
+		}
+		for _, l := range d.Labels {
+			if l.Lang == "default" {
+				continue
+			}
+			m := widgetLangRe.FindStringSubmatch(l.Lang)
+			if m == nil {
+				return nil, UsageError(fmt.Errorf("android.widgets %s label language %q must be a code such as vi or pt-BR, or default", d.ID, l.Lang))
+			}
+			if l.Text == "" {
+				return nil, UsageError(fmt.Errorf("android.widgets %s label %s is empty", d.ID, l.Lang))
+			}
+			q := m[1]
+			if m[2] != "" {
+				q += "-r" + m[2]
+			}
+			w.Labels = append(w.Labels, WidgetLabel{Lang: q, Text: androidString(l.Text)})
+		}
 		out = append(out, w)
 	}
 	return out, nil
+}
+
+func androidString(s string) string {
+	s = strings.NewReplacer(`\`, `\\`, `'`, `\'`, `"`, `\"`, "\n", `\n`).Replace(s)
+	if strings.HasPrefix(s, "@") || strings.HasPrefix(s, "?") {
+		s = `\` + s
+	}
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func writeWidgetLabels(out string, widgets []androidWidget) error {
+	files := map[string][]string{}
+	for _, w := range widgets {
+		if w.Default == "" {
+			continue
+		}
+		name := "scorix_widget_label_" + w.ID
+		files["values"] = append(files["values"], fmt.Sprintf("    <string name=%q>%s</string>", name, w.Default))
+		for _, l := range w.Labels {
+			files["values-"+l.Lang] = append(files["values-"+l.Lang], fmt.Sprintf("    <string name=%q>%s</string>", name, l.Text))
+		}
+	}
+	for dir, lines := range files {
+		if err := os.MkdirAll(filepath.Join(out, "res", dir), 0o755); err != nil {
+			return err
+		}
+		body := "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Code generated by scorix mobile sync from android.widgets in scorix.yaml. DO NOT EDIT. -->\n<resources>\n" +
+			strings.Join(lines, "\n") + "\n</resources>\n"
+		if err := os.WriteFile(filepath.Join(out, "res", dir, "scorix_widget_labels.xml"), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func widgetClass(id string) string {
@@ -723,6 +856,9 @@ func writeAndroidWidgets(dir string, widgets []androidWidget) error {
 		return os.WriteFile(path, []byte(b.String()), 0o644)
 	}
 	if err := render(template.MobileWidgets, filepath.Join(out, "kotlin", "dev", "scorix", "app", "ScorixWidgets.kt"), widgets); err != nil {
+		return err
+	}
+	if err := writeWidgetLabels(out, widgets); err != nil {
 		return err
 	}
 	for _, w := range widgets {
@@ -876,6 +1012,9 @@ func writeAndroidManifest(dir string, bc *BuildContext) error {
 		return err
 	}
 	data["Notifications"], data["Widgets"] = mods["notification"], widgets
+	if bc.cfg != nil && bc.cfg.Android != nil && bc.cfg.Android.MediaPlaybackRequiresUserGesture != nil && !*bc.cfg.Android.MediaPlaybackRequiresUserGesture {
+		data["MediaAutoplay"] = true
+	}
 	if err := tpl.Execute(&out, data); err != nil {
 		return err
 	}

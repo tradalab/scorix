@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.os.Build
 import android.util.SizeF
 import android.view.View
@@ -43,6 +45,10 @@ open class ScorixWidget : AppWidgetProvider() {
         private const val DELTA = "dev.scorix.widget.DELTA"
         private const val WINDOW_MS = 10 * 60_000L
 
+        private const val THEME = "theme"
+
+        private class Palette(val bg: Int, val fg: Int, val muted: Int, val accent: Int)
+
         private class Card(val w: Float, val h: Float, val layout: Int, val text: Boolean = true, val rows: Boolean = false)
 
         private val SIZES = mapOf(
@@ -74,6 +80,42 @@ open class ScorixWidget : AppWidgetProvider() {
         }
 
         @Synchronized
+        fun setTheme(c: Context, theme: String) {
+            c.getSharedPreferences("scorix.widget", Context.MODE_PRIVATE).edit().putString(THEME, theme).apply()
+            @Suppress("DEPRECATION")
+            val receivers = c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_RECEIVERS or PackageManager.GET_META_DATA).receivers
+            receivers?.filter { it.metaData?.getString(KIND) != null }?.forEach { refresh(c, ComponentName(c, it.name)) }
+        }
+
+        private fun palette(c: Context): Palette? {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+            val night = when (c.getSharedPreferences("scorix.widget", Context.MODE_PRIVATE).getString(THEME, null)) {
+                "dark" -> Configuration.UI_MODE_NIGHT_YES
+                "light" -> Configuration.UI_MODE_NIGHT_NO
+                else -> return null
+            }
+            val conf = Configuration(c.resources.configuration)
+            conf.uiMode = (conf.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+            val t = c.createConfigurationContext(conf)
+            return Palette(
+                t.getColor(R.color.scorix_widget_bg),
+                t.getColor(R.color.scorix_widget_fg),
+                t.getColor(R.color.scorix_widget_muted),
+                t.getColor(R.color.scorix_widget_accent),
+            )
+        }
+
+        private fun paint(v: RemoteViews, p: Palette?, vararg texts: Pair<Int, Int>) {
+            if (p == null) return
+            for ((id, color) in texts) v.setTextColor(id, color)
+        }
+
+        private fun fill(v: RemoteViews, p: Palette?, id: Int, color: Int, method: String = "setBackgroundTintList") {
+            if (p == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+            v.setColorStateList(id, method, ColorStateList.valueOf(color))
+        }
+
+        @Synchronized
         fun refresh(c: Context, self: ComponentName, preview: Boolean = false) {
             val meta = c.packageManager.getReceiverInfo(self, PackageManager.GET_META_DATA).metaData
             val kind = meta?.getString(KIND) ?: return
@@ -86,8 +128,9 @@ open class ScorixWidget : AppWidgetProvider() {
             val wm = AppWidgetManager.getInstance(c)
             val open = Notifications.open(c, t.url)
             val sizes = SIZES[meta.getString(LAYOUT)]
+            val p = palette(c)
             if (preview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                val views = if (sizes == null) grid(c, self, 0, sorted, due, due, entry, now, open) else sized(c, sizes, entry, open)
+                val views = if (sizes == null) grid(c, self, 0, sorted, due, due, entry, now, open, p) else sized(c, sizes, entry, open, p)
                 wm.setWidgetPreview(self, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)
             }
             val ids = wm.getAppWidgetIds(self)
@@ -98,15 +141,15 @@ open class ScorixWidget : AppWidgetProvider() {
                     val shown = if (due < 0) -1 else due + offset(prefs(c, kind), id, sorted[due].atMs).coerceIn(-due, sorted.size - 1 - due)
                     val e = if (shown < 0) entry else sorted[shown]
                     drawn += e
-                    wm.updateAppWidget(id, grid(c, self, id, sorted, due, shown, e, now, open))
+                    wm.updateAppWidget(id, grid(c, self, id, sorted, due, shown, e, now, open, p))
                 }
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                wm.updateAppWidget(self, sized(c, sizes, entry, open))
+                wm.updateAppWidget(self, sized(c, sizes, entry, open, p))
             } else {
                 for (id in ids) {
                     val o = wm.getAppWidgetOptions(id)
                     val size = pick(sizes, o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).toFloat(), o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).toFloat())
-                    wm.updateAppWidget(id, card(c, size, entry, open))
+                    wm.updateAppWidget(id, card(c, size, entry, open, p))
                 }
             }
             val ends = drawn.flatMap { e -> e.cells.filter { it.atMs > 0 }.map { it.atMs + DAY_MS } }
@@ -150,11 +193,18 @@ open class ScorixWidget : AppWidgetProvider() {
             .minByOrNull { (it.w - w) * (it.w - w) + (it.h - h) * (it.h - h) } ?: sizes[0]
 
         @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
-        private fun sized(c: Context, sizes: List<Card>, e: WidgetEntry, open: PendingIntent) =
-            RemoteViews(sizes.associate { SizeF(it.w, it.h) to card(c, it, e, open) })
+        private fun sized(c: Context, sizes: List<Card>, e: WidgetEntry, open: PendingIntent, p: Palette?) =
+            RemoteViews(sizes.associate { SizeF(it.w, it.h) to card(c, it, e, open, p) })
 
-        private fun card(c: Context, size: Card, e: WidgetEntry, open: PendingIntent): RemoteViews {
+        private fun card(c: Context, size: Card, e: WidgetEntry, open: PendingIntent, p: Palette?): RemoteViews {
             val v = RemoteViews(c.packageName, size.layout)
+            if (p != null) {
+                fill(v, p, R.id.scorix_widget_root, p.bg)
+                paint(
+                    v, p, R.id.scorix_widget_caption to p.muted, R.id.scorix_widget_title to p.fg,
+                    R.id.scorix_widget_title_accent to p.accent, R.id.scorix_widget_text to p.fg, R.id.scorix_widget_clock to p.fg,
+                )
+            }
             show(v, R.id.scorix_widget_caption, e.caption)
             titles(c, v, e)
             show(v, R.id.scorix_widget_text, if (size.text) e.text else "")
@@ -164,6 +214,7 @@ open class ScorixWidget : AppWidgetProvider() {
                     val row = RemoteViews(c.packageName, if (r.accent) R.layout.scorix_widget_row_accent else R.layout.scorix_widget_row)
                     row.setTextViewText(R.id.scorix_widget_row_label, r.label)
                     row.setTextViewText(R.id.scorix_widget_row_value, r.value)
+                    if (p != null) paint(row, p, R.id.scorix_widget_row_label to p.muted, R.id.scorix_widget_row_value to if (r.accent) p.accent else p.fg)
                     v.addView(R.id.scorix_widget_rows, row)
                 }
             }
@@ -171,8 +222,16 @@ open class ScorixWidget : AppWidgetProvider() {
             return v
         }
 
-        private fun grid(c: Context, self: ComponentName, id: Int, sorted: List<WidgetEntry>, due: Int, shown: Int, e: WidgetEntry, now: Long, open: PendingIntent): RemoteViews {
+        private fun grid(c: Context, self: ComponentName, id: Int, sorted: List<WidgetEntry>, due: Int, shown: Int, e: WidgetEntry, now: Long, open: PendingIntent, p: Palette?): RemoteViews {
             val v = RemoteViews(c.packageName, R.layout.scorix_widget_grid)
+            if (p != null) {
+                fill(v, p, R.id.scorix_widget_root, p.bg)
+                paint(
+                    v, p, R.id.scorix_widget_title to p.fg, R.id.scorix_widget_title_accent to p.accent,
+                    R.id.scorix_widget_text to p.muted, R.id.scorix_widget_prev to p.fg, R.id.scorix_widget_next to p.fg,
+                )
+                fill(v, p, R.id.scorix_widget_back, p.fg, "setImageTintList")
+            }
             titles(c, v, e)
             show(v, R.id.scorix_widget_text, e.text)
             val steps = listOf(R.id.scorix_widget_prev to (shown > 0), R.id.scorix_widget_next to (shown in 0 until sorted.size - 1))
@@ -189,21 +248,34 @@ open class ScorixWidget : AppWidgetProvider() {
             for (week in e.cells.chunked(7)) {
                 val header = week.all { it.atMs == 0L }
                 val row = RemoteViews(c.packageName, if (header) R.layout.scorix_widget_grid_header else R.layout.scorix_widget_grid_row)
-                for (cell in week + List(7 - week.size) { WidgetCell() }) row.addView(R.id.scorix_widget_grid_row, cellView(c, cell, now))
+                for (cell in week + List(7 - week.size) { WidgetCell() }) row.addView(R.id.scorix_widget_grid_row, cellView(c, cell, now, p))
                 v.addView(R.id.scorix_widget_cells, row)
             }
             v.setOnClickPendingIntent(R.id.scorix_widget_root, open)
             return v
         }
 
-        private fun cellView(c: Context, cell: WidgetCell, now: Long): RemoteViews {
+        private fun cellView(c: Context, cell: WidgetCell, now: Long, p: Palette?): RemoteViews {
+            val today = cell.atMs > 0 && now >= cell.atMs && now < cell.atMs + DAY_MS
             val layout = when {
-                cell.atMs > 0 && now >= cell.atMs && now < cell.atMs + DAY_MS -> R.layout.scorix_widget_cell_today
+                today -> R.layout.scorix_widget_cell_today
+                cell.highlight -> R.layout.scorix_widget_cell_highlight
                 cell.muted -> R.layout.scorix_widget_cell_muted
                 cell.accent -> R.layout.scorix_widget_cell_accent
                 else -> R.layout.scorix_widget_cell
             }
             val v = RemoteViews(c.packageName, layout)
+            if (p != null) {
+                val (text, sub) = when {
+                    today || cell.highlight -> p.bg to p.bg
+                    cell.muted -> p.muted to p.muted
+                    cell.accent -> p.accent to p.accent
+                    else -> p.fg to p.muted
+                }
+                paint(v, p, R.id.scorix_widget_cell_text to text, R.id.scorix_widget_cell_sub to sub)
+                if (today) fill(v, p, R.id.scorix_widget_cell, p.fg)
+                if (cell.highlight && !today) fill(v, p, R.id.scorix_widget_cell, p.accent)
+            }
             v.setTextViewText(R.id.scorix_widget_cell_text, cell.text)
             show(v, R.id.scorix_widget_cell_sub, cell.sub)
             if (cell.url.isNotEmpty()) v.setOnClickPendingIntent(R.id.scorix_widget_cell, Notifications.open(c, cell.url))
@@ -259,6 +331,13 @@ internal class WidgetPlugin : WidgetPluginBase() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !wm.isRequestPinAppWidgetSupported || !wm.requestPinAppWidget(self, null, null)) {
             return reply.reject("unavailable", "the launcher cannot place widgets for an app: add it from the launcher's widget list")
         }
+        reply.resolve(Empty())
+    }
+
+    override fun setTheme(req: WidgetTheme, reply: Reply<Empty>) {
+        val c = ScorixHost.appContext ?: return reply.reject("unavailable", "the app is not started")
+        if (req.theme !in setOf("light", "dark", "system")) return reply.reject("invalid_request", "theme must be light, dark or system")
+        ScorixWidget.setTheme(c, req.theme)
         reply.resolve(Empty())
     }
 }

@@ -23,6 +23,8 @@ func (m *EnvModule) OnLoad(ctx *module.Context) error {
 	m.appName = ctx.AppName
 	m.appVersion = ctx.AppVersion
 	module.Expose(m, "Info", ctx.IPC)
+	module.Expose(m, "Language", ctx.IPC)
+	module.Expose(m, "SetLanguage", ctx.IPC)
 	return nil
 }
 

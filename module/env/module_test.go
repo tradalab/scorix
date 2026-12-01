@@ -4,6 +4,8 @@ import (
 	"context"
 	"runtime"
 	"testing"
+
+	"github.com/tradalab/scorix/fault"
 )
 
 func TestInfo(t *testing.T) {
@@ -27,5 +29,26 @@ func TestInfo(t *testing.T) {
 		if info.DarkMode == nil {
 			t.Fatal("darkMode unreadable on windows")
 		}
+	}
+}
+
+func TestSetLanguageTakesATagOrEmpty(t *testing.T) {
+	m := New()
+	for _, bad := range []string{"vi_VN", "v", "vi--VN", "<script>"} {
+		if _, err := m.SetLanguage(context.Background(), Language{Language: bad}); fault.CodeOf(err) != "invalid_request" {
+			t.Errorf("%q: err = %v, want invalid_request", bad, err)
+		}
+	}
+	for _, ok := range []string{"", "vi", "pt-BR", "zh-Hant-TW"} {
+		if _, err := m.SetLanguage(context.Background(), Language{Language: ok}); fault.CodeOf(err) != fault.CodeUnavailable {
+			t.Errorf("%q: err = %v, want code unavailable on desktop", ok, err)
+		}
+	}
+}
+
+func TestLanguageOnDesktopFollowsTheSystem(t *testing.T) {
+	l, err := New().Language(context.Background())
+	if err != nil || l.Language != "" || l.Supported {
+		t.Fatalf("Language = %+v, %v; want empty and unsupported", l, err)
 	}
 }

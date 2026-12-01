@@ -33,3 +33,22 @@ func TestRequestPin(t *testing.T) {
 		t.Fatalf("RequestPin err = %v, want code unavailable", err)
 	}
 }
+
+func TestSetThemeTakesLightDarkOrSystem(t *testing.T) {
+	m := New()
+	if _, err := m.SetTheme(context.Background(), Theme{Theme: "sepia"}); fault.CodeOf(err) != "invalid_request" {
+		t.Errorf("sepia: err = %v, want invalid_request", err)
+	}
+	for _, th := range []string{"light", "dark", "system"} {
+		if _, err := m.SetTheme(context.Background(), Theme{Theme: th}); fault.CodeOf(err) != fault.CodeUnavailable {
+			t.Errorf("%s: err = %v, want code unavailable", th, err)
+		}
+	}
+}
+
+func TestEntryCarriesTheHighlight(t *testing.T) {
+	h := entry(Entry{Cells: []Cell{{Text: "15", Highlight: true}, {Text: "16"}}})
+	if !h.Cells[0].Highlight || h.Cells[1].Highlight {
+		t.Fatalf("cells = %+v, want only the first highlighted", h.Cells)
+	}
+}

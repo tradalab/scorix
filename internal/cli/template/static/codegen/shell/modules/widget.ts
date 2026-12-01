@@ -30,10 +30,15 @@ export interface WidgetCell {
   muted?: boolean;
   accent?: boolean;
   url?: string;
+  highlight?: boolean;
 }
 
 export interface WidgetPin {
   kind?: string;
+}
+
+export interface WidgetTheme {
+  theme?: string;
 }
 
 export const widget = {
@@ -41,4 +46,6 @@ export const widget = {
   setTimeline: (params?: WidgetTimeline) => scorix.invoke<string>("mod:widget:SetTimeline", params),
   /** RequestPin opens the launcher's dialog for placing a widget of the kind; "ok" means the dialog was shown, not that the user placed it. A launcher without the dialog, or Android before 8, gives unavailable. */
   requestPin: (params?: WidgetPin) => scorix.invoke<string>("mod:widget:RequestPin", params),
+  /** SetTheme draws every widget of the app light or dark whatever the system is, or back as the system is; it is stored, so an app sets it when its own theme changes. Android 12 and later. */
+  setTheme: (params?: WidgetTheme) => scorix.invoke<string>("mod:widget:SetTheme", params),
 };

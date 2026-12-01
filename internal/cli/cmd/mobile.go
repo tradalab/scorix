@@ -65,13 +65,19 @@ func init() {
 	devCmd.Flags().StringVarP(&mobileDevice, "device", "s", "", "adb serial or a `scorix device` name (default: the only one connected, else the default device)")
 	devCmd.Flags().StringVar(&mobileDevURL, "url", "", "an already-running frontend dev server instead of starting `pnpm dev`")
 
+	installCmd := mobileSub("install", "Build a debug APK for the connected device (USB or Wi-Fi) and install it with adb, without starting it",
+		func(cmd *cobra.Command, opt runner.MobileOptions) error {
+			return runner.MobileInstall(cmd.Context(), opt)
+		})
+	installCmd.Flags().StringVarP(&mobileDevice, "device", "s", "", "adb serial or a `scorix device` name (default: the only one connected, else the default device)")
+
 	for _, c := range []*cobra.Command{syncCmd, buildCmd} {
 		c.Flags().BoolVar(&mobileSimulator, "simulator", false, "ios: build for the iOS simulator instead of an iPhone (signed ad hoc, no profile needed)")
 	}
-	for _, c := range []*cobra.Command{syncCmd, buildCmd, devCmd} {
-		c.Flags().StringSliceVar(&mobileABIs, "abi", nil, "ABIs to build (default arm64-v8a,x86_64)")
+	for _, c := range []*cobra.Command{syncCmd, buildCmd, devCmd, installCmd} {
+		c.Flags().StringSliceVar(&mobileABIs, "abi", nil, "ABIs to build (default arm64-v8a,x86_64; dev and install: the device's)")
 		c.Flags().BoolVar(&mobileSkipFrontend, "skip-frontend", false, "reuse existing .scorix/dist instead of rebuilding the frontend")
 	}
-	mobileCmd.AddCommand(initCmd, syncCmd, buildCmd, devCmd)
+	mobileCmd.AddCommand(initCmd, syncCmd, buildCmd, devCmd, installCmd)
 	rootCmd.AddCommand(mobileCmd)
 }

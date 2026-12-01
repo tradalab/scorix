@@ -139,6 +139,17 @@ message BrowserUrl {
 }
 
 // @native
+service Review {
+  // Shows Play's in-app review sheet, or opens the store listing when the sheet cannot appear.
+  rpc Request(Empty) returns (ReviewOutcome);
+}
+
+message ReviewOutcome {
+  // "flow" when Play's sheet ran, "store" when the store listing opened instead.
+  string shown = 1;
+}
+
+// @native
 service Share {
   rpc Share(ShareContent) returns (Empty);
 }
@@ -252,10 +263,37 @@ service Notification {
   // Replaces every pending one, and outlives the process and a reboot. An empty list cancels them
   // all without asking for the permission; a time already past is dropped.
   rpc Schedule(NotificationSchedule) returns (Empty);
+  // Adds to the pending ones, replacing any of the same key; asks for the permission like Show.
+  rpc Add(NotificationSchedule) returns (Empty);
+  // Drops the pending ones of these keys; an unknown key is skipped.
+  rpc Cancel(NotificationKeys) returns (Empty);
+  // What is still to come, soonest first; it is read back from storage after a restart.
+  rpc Pending(Empty) returns (NotificationSchedule);
+  // Whether a scheduled one can arrive on time, without asking for anything.
+  rpc Delivery(Empty) returns (NotificationDelivery);
+  // Opens the system settings page named by page; rejects unavailable when the device has none.
+  rpc OpenSettings(NotificationSettings) returns (Empty);
 }
 
 message NotificationSchedule {
   repeated ScheduledNotification items = 1;
+}
+
+message NotificationKeys {
+  repeated string keys = 1;
+}
+
+message NotificationDelivery {
+  bool enabled = 1;
+  // The app may set exact alarms; always true before Android 12.
+  bool exact_alarms = 2;
+  // The app is exempt from battery optimization.
+  bool unrestricted = 3;
+}
+
+message NotificationSettings {
+  // One of notifications, exact_alarms or battery.
+  string page = 1;
 }
 
 message ScheduledNotification {
@@ -287,6 +325,13 @@ service Widget {
   rpc SetTimeline(WidgetTimeline) returns (Empty);
   // Asks the launcher to place one widget of the kind; the user confirms in the launcher's own dialog.
   rpc RequestPin(WidgetKind) returns (Empty);
+  // Draws every widget light, dark or as the system is, from Android 12; stored across restarts.
+  rpc SetTheme(WidgetTheme) returns (Empty);
+}
+
+message WidgetTheme {
+  // light, dark or system.
+  string theme = 1;
 }
 
 message WidgetKind {
@@ -332,6 +377,23 @@ message WidgetCell {
   bool accent = 5;
   // What a tap on the cell opens the app on; empty, the tap opens the timeline's url.
   string url = 6;
+  // Draws the cell filled with the accent color, a second mark beside accent.
+  bool highlight = 7;
+}
+
+// The app's own language, apart from the system's, from Android 13.
+// @native
+service Locale {
+  rpc Get(Empty) returns (AppLocale);
+  // An empty language follows the system again. Below Android 13 it does nothing.
+  rpc Set(AppLocale) returns (Empty);
+}
+
+message AppLocale {
+  // A BCP 47 tag such as vi or pt-BR; empty when the app follows the system.
+  string language = 1;
+  // False below Android 13, where Set does nothing.
+  bool supported = 2;
 }
 
 // What the WebView shows, drawn at the screen's density.

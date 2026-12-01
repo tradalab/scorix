@@ -82,7 +82,7 @@ object ScorixHost {
     private var hidden = false
 
     init {
-        for (p in listOf(KeystorePlugin(), BiometricPlugin(), ClipboardPlugin(), DialogPlugin(), ScannerPlugin(), BrowserPlugin(), SharePlugin(), LocationPlugin(), BluetoothPlugin(), NotificationPlugin(), WidgetPlugin(), CapturePlugin())) plugins[p.name] = p
+        for (p in listOf(KeystorePlugin(), BiometricPlugin(), ClipboardPlugin(), DialogPlugin(), ScannerPlugin(), BrowserPlugin(), ReviewPlugin(), SharePlugin(), LocationPlugin(), BluetoothPlugin(), NotificationPlugin(), WidgetPlugin(), LocalePlugin(), CapturePlugin())) plugins[p.name] = p
     }
 
     internal fun currentActivity(): Activity? = activity
@@ -321,6 +321,9 @@ object ScorixHost {
         val wv = WebView(a)
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
+        wv.settings.mediaPlaybackRequiresUserGesture = a.packageManager
+            .getApplicationInfo(a.packageName, PackageManager.GET_META_DATA).metaData
+            ?.getBoolean("dev.scorix.media.requiresUserGesture", true) ?: true
         wv.webViewClient = Client()
         // The WebView ignores its own padding and still draws under the bars, so pad a parent.
         val f = FrameLayout(a)

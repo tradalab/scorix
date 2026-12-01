@@ -29,6 +29,7 @@ import (
 	"github.com/tradalab/scorix/module/httpfetch"
 	"github.com/tradalab/scorix/module/logfwd"
 	"github.com/tradalab/scorix/module/notification"
+	"github.com/tradalab/scorix/module/review"
 	"github.com/tradalab/scorix/module/scanner"
 	"github.com/tradalab/scorix/module/share"
 	"github.com/tradalab/scorix/module/sqlx"
@@ -55,6 +56,7 @@ var Modules = []struct {
 	{"logfwd", "log", reflect.TypeFor[*logfwd.LogModule]()},
 	{"notification", "notification", reflect.TypeFor[*notification.NotificationModule]()},
 	{"scanner", "scanner", reflect.TypeFor[*scanner.Module]()},
+	{"review", "review", reflect.TypeFor[*review.Module]()},
 	{"share", "share", reflect.TypeFor[*share.Module]()},
 	{"sqlx", "sqlx", reflect.TypeFor[*sqlx.Module]()},
 	{"store", "store", reflect.TypeFor[*store.StoreModule]()},

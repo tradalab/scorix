@@ -62,6 +62,11 @@ func (m *NotificationModule) OnLoad(ctx *module.Context) error {
 
 	module.Expose(m, "Notify", ctx.IPC)
 	module.Expose(m, "Schedule", ctx.IPC)
+	module.Expose(m, "Add", ctx.IPC)
+	module.Expose(m, "Cancel", ctx.IPC)
+	module.Expose(m, "Pending", ctx.IPC)
+	module.Expose(m, "Delivery", ctx.IPC)
+	module.Expose(m, "OpenSettings", ctx.IPC)
 	return nil
 }
 

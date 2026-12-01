@@ -639,6 +639,26 @@ final class NotificationPlugin: NSObject, NotificationPluginBase, UNUserNotifica
         }
     }
 
+    func add(_ req: NotificationSchedule, reply: Reply<Empty>) {
+        reply.reject("unavailable", "adding one scheduled notification is Android only; Schedule replaces the list")
+    }
+
+    func cancel(_ req: NotificationKeys, reply: Reply<Empty>) {
+        reply.reject("unavailable", "cancelling by key is Android only; Schedule replaces the list")
+    }
+
+    func pending(_ req: Empty, reply: Reply<NotificationSchedule>) {
+        reply.reject("unavailable", "reading the pending list is Android only")
+    }
+
+    func delivery(_ req: Empty, reply: Reply<NotificationDelivery>) {
+        reply.reject("unavailable", "delivery state is Android only")
+    }
+
+    func openSettings(_ req: NotificationSettings, reply: Reply<Empty>) {
+        reply.reject("unavailable", "the settings pages are Android only")
+    }
+
     private func allowed(_ call: PluginCall, _ work: @escaping () -> Void) {
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             granted ? work() : call.reject("denied", "notifications are off for this app")
@@ -699,6 +719,10 @@ final class WidgetPlugin: WidgetPluginBase {
 
     func requestPin(_ req: WidgetKind, reply: Reply<Empty>) {
         reply.reject("unavailable", "iOS has no API to place a widget; the user adds it from the home screen")
+    }
+
+    func setTheme(_ req: WidgetTheme, reply: Reply<Empty>) {
+        reply.reject("unavailable", "a widget follows the system appearance on iOS")
     }
 }
 

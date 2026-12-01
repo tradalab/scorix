@@ -10,6 +10,11 @@ import (
 	"github.com/tradalab/scorix/native"
 )
 
+type AppLocale struct {
+	Language  string `json:"language"`
+	Supported bool   `json:"supported"`
+}
+
 type AuthenticateRequest struct {
 	Title                 string `json:"title"`
 	Subtitle              string `json:"subtitle"`
@@ -132,8 +137,22 @@ type NotificationContent struct {
 	Buttons []NotificationButton `json:"buttons"`
 }
 
+type NotificationDelivery struct {
+	Enabled      bool `json:"enabled"`
+	ExactAlarms  bool `json:"exact_alarms"`
+	Unrestricted bool `json:"unrestricted"`
+}
+
+type NotificationKeys struct {
+	Keys []string `json:"keys"`
+}
+
 type NotificationSchedule struct {
 	Items []ScheduledNotification `json:"items"`
+}
+
+type NotificationSettings struct {
+	Page string `json:"page"`
 }
 
 type PageImage struct {
@@ -166,6 +185,10 @@ type Position struct {
 	Provider   string  `json:"provider"`
 }
 
+type ReviewOutcome struct {
+	Shown string `json:"shown"`
+}
+
 type ScheduledNotification struct {
 	AtMs    int64               `json:"at_ms"`
 	Content NotificationContent `json:"content"`
@@ -193,12 +216,13 @@ type TreeFile struct {
 }
 
 type WidgetCell struct {
-	Text   string `json:"text"`
-	Sub    string `json:"sub"`
-	AtMs   int64  `json:"at_ms"`
-	Muted  bool   `json:"muted"`
-	Accent bool   `json:"accent"`
-	Url    string `json:"url"`
+	Text      string `json:"text"`
+	Sub       string `json:"sub"`
+	AtMs      int64  `json:"at_ms"`
+	Muted     bool   `json:"muted"`
+	Accent    bool   `json:"accent"`
+	Url       string `json:"url"`
+	Highlight bool   `json:"highlight"`
 }
 
 type WidgetEntry struct {
@@ -219,6 +243,10 @@ type WidgetRow struct {
 	Label  string `json:"label"`
 	Value  string `json:"value"`
 	Accent bool   `json:"accent"`
+}
+
+type WidgetTheme struct {
+	Theme string `json:"theme"`
 }
 
 type WidgetTimeline struct {
@@ -397,6 +425,19 @@ func (browserPlugin) Open(ctx context.Context, req *BrowserUrl) (*Empty, error) 
 	return out, nil
 }
 
+var Review reviewPlugin
+
+type reviewPlugin struct{}
+
+// Shows Play's in-app review sheet, or opens the store listing when the sheet cannot appear.
+func (reviewPlugin) Request(ctx context.Context, req *Empty) (*ReviewOutcome, error) {
+	out := new(ReviewOutcome)
+	if err := native.Call(ctx, "review", "request", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 var Share sharePlugin
 
 type sharePlugin struct{}
@@ -520,6 +561,51 @@ func (notificationPlugin) Schedule(ctx context.Context, req *NotificationSchedul
 	return out, nil
 }
 
+// Adds to the pending ones, replacing any of the same key; asks for the permission like Show.
+func (notificationPlugin) Add(ctx context.Context, req *NotificationSchedule) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "notification", "add", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Drops the pending ones of these keys; an unknown key is skipped.
+func (notificationPlugin) Cancel(ctx context.Context, req *NotificationKeys) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "notification", "cancel", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// What is still to come, soonest first; it is read back from storage after a restart.
+func (notificationPlugin) Pending(ctx context.Context, req *Empty) (*NotificationSchedule, error) {
+	out := new(NotificationSchedule)
+	if err := native.Call(ctx, "notification", "pending", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Whether a scheduled one can arrive on time, without asking for anything.
+func (notificationPlugin) Delivery(ctx context.Context, req *Empty) (*NotificationDelivery, error) {
+	out := new(NotificationDelivery)
+	if err := native.Call(ctx, "notification", "delivery", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Opens the system settings page named by page; rejects unavailable when the device has none.
+func (notificationPlugin) OpenSettings(ctx context.Context, req *NotificationSettings) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "notification", "openSettings", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 var Widget widgetPlugin
 
 type widgetPlugin struct{}
@@ -537,6 +623,36 @@ func (widgetPlugin) SetTimeline(ctx context.Context, req *WidgetTimeline) (*Empt
 func (widgetPlugin) RequestPin(ctx context.Context, req *WidgetKind) (*Empty, error) {
 	out := new(Empty)
 	if err := native.Call(ctx, "widget", "requestPin", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Draws every widget light, dark or as the system is, from Android 12; stored across restarts.
+func (widgetPlugin) SetTheme(ctx context.Context, req *WidgetTheme) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "widget", "setTheme", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Locale localePlugin
+
+type localePlugin struct{}
+
+func (localePlugin) Get(ctx context.Context, req *Empty) (*AppLocale, error) {
+	out := new(AppLocale)
+	if err := native.Call(ctx, "locale", "get", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// An empty language follows the system again. Below Android 13 it does nothing.
+func (localePlugin) Set(ctx context.Context, req *AppLocale) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "locale", "set", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil

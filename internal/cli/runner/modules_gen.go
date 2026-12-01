@@ -21,6 +21,7 @@ var builtinModules = map[string]builtinModule{
 	"log":          {"github.com/tradalab/scorix/module/logfwd", "logfwd"},
 	"notification": {"github.com/tradalab/scorix/module/notification", "notification"},
 	"scanner":      {"github.com/tradalab/scorix/module/scanner", "scanner"},
+	"review":       {"github.com/tradalab/scorix/module/review", "review"},
 	"share":        {"github.com/tradalab/scorix/module/share", "share"},
 	"store":        {"github.com/tradalab/scorix/module/store", "store"},
 	"template":     {"github.com/tradalab/scorix/module/template", "template"},

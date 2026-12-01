@@ -28,4 +28,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     // Pure Java and offline: QR decoding without Play services.
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.play:review:2.0.2")
 }
