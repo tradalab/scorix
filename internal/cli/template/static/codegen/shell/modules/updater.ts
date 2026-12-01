@@ -1,3 +1,4 @@
+
 export interface UpdaterResult {
   has_update: boolean;
   new_version: string;
@@ -14,15 +15,23 @@ export interface UpdaterResult {
   channel: string;
 }
 
-export interface UpdaterProgress {
-  version: string;
-  done: number;
-  total: number;
+export interface UpdaterSkipRequest {
+  version?: string;
+}
+
+export interface UpdaterChannelRequest {
+  channel?: string;
 }
 
 export interface UpdaterChannelInfo {
   current: string;
   available: string[];
+}
+
+export interface UpdaterProgress {
+  version: string;
+  done: number;
+  total: number;
 }
 
 export const updater = {
@@ -33,9 +42,9 @@ export const updater = {
   installUpdate: () => scorix.invoke<UpdaterResult | null>("mod:updater:InstallUpdate"),
   installOnQuit: () => scorix.invoke<void>("mod:updater:InstallOnQuit"),
   cancel: () => scorix.invoke<void>("mod:updater:Cancel"),
-  skipVersion: (params: { version: string }) => scorix.invoke<void>("mod:updater:SkipVersion", params),
-  setChannel: (params: { channel: string }) => scorix.invoke<void>("mod:updater:SetChannel", params),
-  channel: () => scorix.invoke<UpdaterChannelInfo>("mod:updater:Channel"),
-  onProgress: (cb: (p: UpdaterProgress) => void) => scorix.on("mod:updater:progress", cb),
-  onDownloaded: (cb: (r: UpdaterResult) => void) => scorix.on("mod:updater:downloaded", cb),
+  skipVersion: (params?: UpdaterSkipRequest) => scorix.invoke<void>("mod:updater:SkipVersion", params),
+  setChannel: (params?: UpdaterChannelRequest) => scorix.invoke<void>("mod:updater:SetChannel", params),
+  channel: () => scorix.invoke<UpdaterChannelInfo | null>("mod:updater:Channel"),
+  onProgress: (cb: (e: UpdaterProgress) => void) => scorix.on("mod:updater:progress", cb),
+  onDownloaded: (cb: (e: UpdaterResult) => void) => scorix.on("mod:updater:downloaded", cb),
 };

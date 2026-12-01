@@ -53,8 +53,7 @@ func (m *NotificationModule) OnLoad(ctx *module.Context) error {
 
 	subMu.Lock()
 	emit = func(id, action string) {
-		if err := ctx.IPC.EmitEvent(context.Background(), "activated",
-			map[string]string{"id": id, "action": action}); err != nil {
+		if err := ctx.IPC.EmitEvent(context.Background(), "activated", Activation{ID: id, Action: action}); err != nil {
 			logger.Warn("[notification] cannot emit activation", "err", err)
 		}
 	}
@@ -175,3 +174,10 @@ func deliver(id, action string) {
 }
 
 func (m *NotificationModule) Capability() string { return "notification" }
+
+// Activation is the payload of mod:notification:activated: the notification's id, and the key of
+// the action button tapped, empty for a tap on the notification itself.
+type Activation struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}

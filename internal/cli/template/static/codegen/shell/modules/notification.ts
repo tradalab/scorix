@@ -42,6 +42,11 @@ export interface NotificationSettingsRequest {
   page?: string;
 }
 
+export interface NotificationActivation {
+  id: string;
+  action: string;
+}
+
 export const notification = {
   notify: (params?: NotificationNotifyRequest) => scorix.invoke<NotificationNotifyResponse>("mod:notification:Notify", params),
   /** Schedule replaces every pending notification, so an app recomputes its list on each start rather than tracking what it set before; an empty list cancels them all. Android only. */
@@ -56,4 +61,5 @@ export const notification = {
   delivery: () => scorix.invoke<NotificationDelivery | null>("mod:notification:Delivery"),
   /** OpenSettings opens the system settings page where the user changes what Delivery reports. exact_alarms needs SCHEDULE_EXACT_ALARM in the app's manifest. Android only. */
   openSettings: (params?: NotificationSettingsRequest) => scorix.invoke<string>("mod:notification:OpenSettings", params),
+  onActivated: (cb: (e: NotificationActivation) => void) => scorix.on("mod:notification:activated", cb),
 };

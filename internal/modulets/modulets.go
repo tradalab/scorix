@@ -44,32 +44,38 @@ import (
 var Modules = []struct {
 	Dir, Name string
 	Type      reflect.Type
+	Events    []Event
 }{
-	{"biometric", "biometric", reflect.TypeFor[*biometric.Module]()},
-	{"browser", "browser", reflect.TypeFor[*browser.BrowserModule]()},
-	{"clipboard", "clipboard", reflect.TypeFor[*clipboard.ClipboardModule]()},
-	{"dialog", "dialog", reflect.TypeFor[*dialog.DialogModule]()},
-	{"env", "env", reflect.TypeFor[*env.EnvModule]()},
-	{"fs", "fs", reflect.TypeFor[*fs.FSModule]()},
-	{"geolocation", "geolocation", reflect.TypeFor[*geolocation.Module]()},
-	{"httpfetch", "http", reflect.TypeFor[*httpfetch.HTTPModule]()},
-	{"logfwd", "log", reflect.TypeFor[*logfwd.LogModule]()},
-	{"notification", "notification", reflect.TypeFor[*notification.NotificationModule]()},
-	{"scanner", "scanner", reflect.TypeFor[*scanner.Module]()},
-	{"review", "review", reflect.TypeFor[*review.Module]()},
-	{"share", "share", reflect.TypeFor[*share.Module]()},
-	{"sqlx", "sqlx", reflect.TypeFor[*sqlx.Module]()},
-	{"store", "store", reflect.TypeFor[*store.StoreModule]()},
-	{"systemtray", "systemtray", reflect.TypeFor[*systemtray.SystemTrayModule]()},
-	{"updater", "updater", reflect.TypeFor[*updater.UpdaterModule]()},
-	{"widget", "widget", reflect.TypeFor[*widget.Module]()},
+	{"biometric", "biometric", reflect.TypeFor[*biometric.Module](), nil},
+	{"browser", "browser", reflect.TypeFor[*browser.BrowserModule](), nil},
+	{"clipboard", "clipboard", reflect.TypeFor[*clipboard.ClipboardModule](), nil},
+	{"dialog", "dialog", reflect.TypeFor[*dialog.DialogModule](), nil},
+	{"env", "env", reflect.TypeFor[*env.EnvModule](), nil},
+	{"fs", "fs", reflect.TypeFor[*fs.FSModule](), nil},
+	{"geolocation", "geolocation", reflect.TypeFor[*geolocation.Module](), nil},
+	{"httpfetch", "http", reflect.TypeFor[*httpfetch.HTTPModule](), nil},
+	{"logfwd", "log", reflect.TypeFor[*logfwd.LogModule](), nil},
+	{"notification", "notification", reflect.TypeFor[*notification.NotificationModule](), []Event{
+		{"activated", reflect.TypeFor[notification.Activation]()},
+	}},
+	{"scanner", "scanner", reflect.TypeFor[*scanner.Module](), nil},
+	{"review", "review", reflect.TypeFor[*review.Module](), nil},
+	{"share", "share", reflect.TypeFor[*share.Module](), nil},
+	{"sqlx", "sqlx", reflect.TypeFor[*sqlx.Module](), nil},
+	{"store", "store", reflect.TypeFor[*store.StoreModule](), nil},
+	{"systemtray", "systemtray", reflect.TypeFor[*systemtray.SystemTrayModule](), nil},
+	{"updater", "updater", reflect.TypeFor[*updater.UpdaterModule](), []Event{
+		{"progress", reflect.TypeFor[updater.Progress]()},
+		{"downloaded", reflect.TypeFor[updater.Result]()},
+	}},
+	{"widget", "widget", reflect.TypeFor[*widget.Module](), nil},
 }
 
 // Generate rewrites, or with check only compares, every fragment for the scorix checkout at root.
 func Generate(root string, check bool) error {
 	out := filepath.Join(root, "internal", "cli", "template", "static", "codegen", "shell", "modules")
 	for _, m := range Modules {
-		src, err := Fragment(filepath.Join(root, "module", m.Dir), m.Name, m.Type)
+		src, err := Fragment(filepath.Join(root, "module", m.Dir), m.Name, m.Type, m.Events...)
 		if err != nil {
 			return fmt.Errorf("module/%s: %w", m.Dir, err)
 		}
@@ -164,9 +170,15 @@ type writer struct {
 	taken map[string]reflect.Type
 }
 
-// Fragment is the TS for one module: an interface per struct its methods take or return, and a
-// const of calls named after the module.
-func Fragment(dir, name string, t reflect.Type) (string, error) {
+// Event is one event a module emits as mod:<module>:<Name>, with the type of its payload.
+type Event struct {
+	Name    string
+	Payload reflect.Type
+}
+
+// Fragment is the TS for one module: an interface per struct its methods take, return or emit, and
+// a const of calls named after the module, with an on<Event> subscriber per event.
+func Fragment(dir, name string, t reflect.Type, events ...Event) (string, error) {
 	methods, err := exposed(dir)
 	if err != nil {
 		return "", err
@@ -221,6 +233,14 @@ func Fragment(dir, name string, t reflect.Type) (string, error) {
 		} else {
 			fmt.Fprintf(&calls, "  %s: (%s) => scorix.invoke<%s>(%s, params),\n", lowerFirst(m.name), param, res, cmd)
 		}
+	}
+	for _, e := range events {
+		ts, err := w.ts(e.Payload, false)
+		if err != nil {
+			return "", fmt.Errorf("event %s: %w", e.Name, err)
+		}
+		cmd := strconv.Quote("mod:" + name + ":" + e.Name)
+		fmt.Fprintf(&calls, "  on%s: (cb: (e: %s) => void) => scorix.on(%s, cb),\n", exported(e.Name), ts, cmd)
 	}
 	var b strings.Builder
 	for _, st := range w.order {

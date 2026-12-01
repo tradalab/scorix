@@ -1,8 +1,12 @@
 package modulets
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -35,5 +39,62 @@ func TestAHandlerReturningOnlyAnErrorIsVoidInTypeScript(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `scorix.invoke<void>("mod:browser:OpenUrl"`) {
 		t.Fatalf("browser.ts types OpenUrl as something other than void:\n%s", raw)
+	}
+}
+
+func TestAnEmittedEventBecomesATypedSubscriber(t *testing.T) {
+	raw, err := os.ReadFile("../cli/template/static/codegen/shell/modules/updater.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`onProgress: (cb: (e: UpdaterProgress) => void) => scorix.on("mod:updater:progress", cb)`,
+		`onDownloaded: (cb: (e: UpdaterResult) => void) => scorix.on("mod:updater:downloaded", cb)`,
+		"export interface UpdaterProgress {",
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("updater.ts lacks %q", want)
+		}
+	}
+}
+
+func TestEveryEmittedEventIsDeclared(t *testing.T) {
+	for _, m := range Modules {
+		declared := map[string]bool{}
+		for _, e := range m.Events {
+			declared[e.Name] = true
+		}
+		paths, _ := filepath.Glob(filepath.Join("../../module", m.Dir, "*.go"))
+		for _, path := range paths {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				i := map[string]int{"emit": 0, "EmitEvent": 1}[sel.Sel.Name]
+				if (sel.Sel.Name != "emit" && sel.Sel.Name != "EmitEvent") || len(call.Args) <= i {
+					return true
+				}
+				lit, ok := call.Args[i].(*ast.BasicLit)
+				if !ok {
+					return true
+				}
+				if name, err := strconv.Unquote(lit.Value); err == nil && !declared[name] {
+					t.Errorf("module/%s emits %q, which modulets.Modules does not declare as an Event", m.Dir, name)
+				}
+				return true
+			})
+		}
 	}
 }

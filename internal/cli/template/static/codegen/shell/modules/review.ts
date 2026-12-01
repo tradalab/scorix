@@ -4,6 +4,6 @@ export interface ReviewOutcome {
 }
 
 export const review = {
-  /** Request shows Play's review sheet, or the store listing when the app was not installed from Play or the sheet cannot appear. Play decides whether the sheet shows at all, so "flow" means it ran, not that the user rated. */
+  /** Request shows Play's review sheet, or the store listing when the app is not from Play or the sheet cannot appear. "flow" means the sheet ran, not that the user rated: Play decides whether it shows. */
   request: () => scorix.invoke<ReviewOutcome | null>("mod:review:Request"),
 };
