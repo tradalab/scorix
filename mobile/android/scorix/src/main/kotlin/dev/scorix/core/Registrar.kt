@@ -1,6 +1,7 @@
 package dev.scorix.core
 
 import android.content.Context
+import dev.scorix.AudioPlugin
 import dev.scorix.BrowserPlugin
 import dev.scorix.CapturePlugin
 import dev.scorix.ClipboardPlugin
@@ -15,5 +16,5 @@ import dev.scorix.SharePlugin
 import dev.scorix.ShortcutPlugin
 
 class Registrar : ScorixRegistrar {
-    override fun plugins(context: Context): List<ScorixPlugin> = listOf(KeystorePlugin(), ClipboardPlugin(), DialogPlugin(), BrowserPlugin(), SharePlugin(), LocalePlugin(), CapturePlugin(), HapticsPlugin(), ShortcutPlugin(), LinkPlugin())
+    override fun plugins(context: Context): List<ScorixPlugin> = listOf(KeystorePlugin(), ClipboardPlugin(), DialogPlugin(), BrowserPlugin(), SharePlugin(), LocalePlugin(), CapturePlugin(), HapticsPlugin(), AudioPlugin(), ShortcutPlugin(), LinkPlugin())
 }

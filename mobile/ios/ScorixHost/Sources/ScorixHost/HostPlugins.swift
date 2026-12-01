@@ -183,6 +183,41 @@ extension HapticsPluginBase {
     }
 }
 
+/// The `audio` plugin, implemented as AudioPlugin.
+protocol AudioPluginBase: ScorixPlugin {
+    /// Keeps the clip under its id, replacing one of the same id; an effect resolves once playable. Rejects cancelled when a later Load or Unload of the same id overtakes it.
+    func load(_ req: AudioClip, reply: Reply<Empty>)
+    func unload(_ req: AudioId, reply: Reply<Empty>)
+    /// Rejects not_found for an id not loaded as an effect, paused while the app is off screen.
+    func play(_ req: AudioPlay, reply: Reply<AudioStream>)
+    func stop(_ req: AudioStream, reply: Reply<Empty>)
+    /// Rejects not_found for an id not loaded as music. Pauses while the app is off screen; a track that is not looping is released when it ends.
+    func musicPlay(_ req: AudioMusic, reply: Reply<Empty>)
+    func musicPause(_ req: Empty, reply: Reply<Empty>)
+    func musicResume(_ req: Empty, reply: Reply<Empty>)
+    func musicStop(_ req: Empty, reply: Reply<Empty>)
+    func musicVolume(_ req: AudioVolume, reply: Reply<Empty>)
+}
+
+extension AudioPluginBase {
+    var name: String { "audio" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "load": load(AudioClip(json: args), reply: Reply(call) { $0.toJSON() })
+        case "unload": unload(AudioId(json: args), reply: Reply(call) { $0.toJSON() })
+        case "play": play(AudioPlay(json: args), reply: Reply(call) { $0.toJSON() })
+        case "stop": stop(AudioStream(json: args), reply: Reply(call) { $0.toJSON() })
+        case "musicPlay": musicPlay(AudioMusic(json: args), reply: Reply(call) { $0.toJSON() })
+        case "musicPause": musicPause(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "musicResume": musicResume(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "musicStop": musicStop(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "musicVolume": musicVolume(AudioVolume(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "audio has no method \(method)")
+        }
+    }
+}
+
 /// The `shortcut` plugin, implemented as ShortcutPlugin.
 protocol ShortcutPluginBase: ScorixPlugin {
     /// Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit.
@@ -468,6 +503,129 @@ extension AppUpdateStart {
     func toJSON() -> [String: Any] {
         [
             "mode": mode,
+        ]
+    }
+}
+
+struct AudioClip {
+    var id: String = ""
+    var data: Data = Data()
+    var music: Bool = false
+}
+
+extension AudioClip {
+    init(json o: [String: Any]) {
+        self.init()
+        id = o["id"] as? String ?? ""
+        data = (o["data"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+        music = o["music"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id": id,
+            "data": data.base64EncodedString(),
+            "music": music,
+        ]
+    }
+}
+
+struct AudioId {
+    var id: String = ""
+}
+
+extension AudioId {
+    init(json o: [String: Any]) {
+        self.init()
+        id = o["id"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id": id,
+        ]
+    }
+}
+
+struct AudioMusic {
+    var id: String = ""
+    var volume: Double = 0
+    var loop: Bool = false
+}
+
+extension AudioMusic {
+    init(json o: [String: Any]) {
+        self.init()
+        id = o["id"] as? String ?? ""
+        volume = (o["volume"] as? NSNumber)?.doubleValue ?? 0
+        loop = o["loop"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id": id,
+            "volume": volume,
+            "loop": loop,
+        ]
+    }
+}
+
+struct AudioPlay {
+    var id: String = ""
+    var volume: Double = 0
+    var rate: Double = 0
+    var loop: Int = 0
+}
+
+extension AudioPlay {
+    init(json o: [String: Any]) {
+        self.init()
+        id = o["id"] as? String ?? ""
+        volume = (o["volume"] as? NSNumber)?.doubleValue ?? 0
+        rate = (o["rate"] as? NSNumber)?.doubleValue ?? 0
+        loop = (o["loop"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id": id,
+            "volume": volume,
+            "rate": rate,
+            "loop": loop,
+        ]
+    }
+}
+
+struct AudioStream {
+    var stream: Int = 0
+}
+
+extension AudioStream {
+    init(json o: [String: Any]) {
+        self.init()
+        stream = (o["stream"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "stream": stream,
+        ]
+    }
+}
+
+struct AudioVolume {
+    var volume: Double = 0
+}
+
+extension AudioVolume {
+    init(json o: [String: Any]) {
+        self.init()
+        volume = (o["volume"] as? NSNumber)?.doubleValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "volume": volume,
         ]
     }
 }

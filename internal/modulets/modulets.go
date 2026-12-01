@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/tradalab/scorix/module/appupdate"
+	"github.com/tradalab/scorix/module/audio"
 	"github.com/tradalab/scorix/module/biometric"
 	"github.com/tradalab/scorix/module/browser"
 	"github.com/tradalab/scorix/module/clipboard"
@@ -53,6 +54,7 @@ var Modules = []struct {
 	{"appupdate", "appupdate", reflect.TypeFor[*appupdate.Module](), []Event{
 		{"downloaded", reflect.TypeFor[appupdate.Downloaded]()},
 	}},
+	{"audio", "audio", reflect.TypeFor[*audio.Module](), nil},
 	{"biometric", "biometric", reflect.TypeFor[*biometric.Module](), nil},
 	{"browser", "browser", reflect.TypeFor[*browser.BrowserModule](), nil},
 	{"clipboard", "clipboard", reflect.TypeFor[*clipboard.ClipboardModule](), nil},

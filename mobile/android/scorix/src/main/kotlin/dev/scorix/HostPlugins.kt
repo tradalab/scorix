@@ -182,6 +182,47 @@ abstract class HapticsPluginBase : ScorixPlugin {
     }
 }
 
+/** The `audio` plugin, implemented as AudioPlugin. */
+abstract class AudioPluginBase : ScorixPlugin {
+    final override val name = "audio"
+
+    /** Keeps the clip under its id, replacing one of the same id; an effect resolves once playable. Rejects cancelled when a later Load or Unload of the same id overtakes it. */
+    abstract fun load(req: AudioClip, reply: Reply<Empty>)
+
+    abstract fun unload(req: AudioId, reply: Reply<Empty>)
+
+    /** Rejects not_found for an id not loaded as an effect, paused while the app is off screen. */
+    abstract fun play(req: AudioPlay, reply: Reply<AudioStream>)
+
+    abstract fun stop(req: AudioStream, reply: Reply<Empty>)
+
+    /** Rejects not_found for an id not loaded as music. Pauses while the app is off screen; a track that is not looping is released when it ends. */
+    abstract fun musicPlay(req: AudioMusic, reply: Reply<Empty>)
+
+    abstract fun musicPause(req: Empty, reply: Reply<Empty>)
+
+    abstract fun musicResume(req: Empty, reply: Reply<Empty>)
+
+    abstract fun musicStop(req: Empty, reply: Reply<Empty>)
+
+    abstract fun musicVolume(req: AudioVolume, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "load" -> load(AudioClip.fromJson(args), Reply(call) { it.toJson() })
+            "unload" -> unload(AudioId.fromJson(args), Reply(call) { it.toJson() })
+            "play" -> play(AudioPlay.fromJson(args), Reply(call) { it.toJson() })
+            "stop" -> stop(AudioStream.fromJson(args), Reply(call) { it.toJson() })
+            "musicPlay" -> musicPlay(AudioMusic.fromJson(args), Reply(call) { it.toJson() })
+            "musicPause" -> musicPause(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "musicResume" -> musicResume(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "musicStop" -> musicStop(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "musicVolume" -> musicVolume(AudioVolume.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "audio has no method $method")
+        }
+    }
+}
+
 /** The `shortcut` plugin, implemented as ShortcutPlugin. */
 abstract class ShortcutPluginBase : ScorixPlugin {
     final override val name = "shortcut"
@@ -453,6 +494,105 @@ data class AppUpdateStart(
     companion object {
         fun fromJson(o: JSONObject) = AppUpdateStart(
             mode = o.optString("mode"),
+        )
+    }
+}
+
+data class AudioClip(
+    val id: String = "",
+    val data: ByteArray = ByteArray(0),
+    val music: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+        .put("music", music)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioClip(
+            id = o.optString("id"),
+            data = if (o.isNull("data")) ByteArray(0) else Base64.decode(o.optString("data"), Base64.DEFAULT),
+            music = o.optBoolean("music"),
+        )
+    }
+}
+
+data class AudioId(
+    val id: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioId(
+            id = o.optString("id"),
+        )
+    }
+}
+
+data class AudioMusic(
+    val id: String = "",
+    val volume: Double = 0.0,
+    val loop: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("volume", volume)
+        .put("loop", loop)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioMusic(
+            id = o.optString("id"),
+            volume = o.optDouble("volume", 0.0),
+            loop = o.optBoolean("loop"),
+        )
+    }
+}
+
+data class AudioPlay(
+    val id: String = "",
+    val volume: Double = 0.0,
+    val rate: Double = 0.0,
+    val loop: Int = 0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("volume", volume)
+        .put("rate", rate)
+        .put("loop", loop)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioPlay(
+            id = o.optString("id"),
+            volume = o.optDouble("volume", 0.0),
+            rate = o.optDouble("rate", 0.0),
+            loop = o.optInt("loop"),
+        )
+    }
+}
+
+data class AudioStream(
+    val stream: Int = 0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("stream", stream)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioStream(
+            stream = o.optInt("stream"),
+        )
+    }
+}
+
+data class AudioVolume(
+    val volume: Double = 0.0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("volume", volume)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AudioVolume(
+            volume = o.optDouble("volume", 0.0),
         )
     }
 }

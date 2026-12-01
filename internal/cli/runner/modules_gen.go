@@ -11,6 +11,7 @@ type builtinModule struct {
 // (the module's Name, so http and log differ from their packages).
 var builtinModules = map[string]builtinModule{
 	"appupdate":    {"github.com/tradalab/scorix/module/appupdate", "appupdate"},
+	"audio":        {"github.com/tradalab/scorix/module/audio", "audio"},
 	"biometric":    {"github.com/tradalab/scorix/module/biometric", "biometric"},
 	"browser":      {"github.com/tradalab/scorix/module/browser", "browser"},
 	"clipboard":    {"github.com/tradalab/scorix/module/clipboard", "clipboard"},

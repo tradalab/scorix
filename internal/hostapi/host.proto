@@ -197,6 +197,60 @@ message HapticStyle {
   string style = 2;
 }
 
+// Game sound on the media stream: effects through SoundPool, one music track through MediaPlayer.
+// @native
+service Audio {
+  // Keeps the clip under its id, replacing one of the same id; an effect resolves once playable.
+  // Rejects cancelled when a later Load or Unload of the same id overtakes it.
+  rpc Load(AudioClip) returns (Empty);
+  rpc Unload(AudioId) returns (Empty);
+  // Rejects not_found for an id not loaded as an effect, paused while the app is off screen.
+  rpc Play(AudioPlay) returns (AudioStream);
+  rpc Stop(AudioStream) returns (Empty);
+  // Rejects not_found for an id not loaded as music. Pauses while the app is off screen; a
+  // track that is not looping is released when it ends.
+  rpc MusicPlay(AudioMusic) returns (Empty);
+  rpc MusicPause(Empty) returns (Empty);
+  rpc MusicResume(Empty) returns (Empty);
+  rpc MusicStop(Empty) returns (Empty);
+  rpc MusicVolume(AudioVolume) returns (Empty);
+}
+
+message AudioClip {
+  string id = 1;
+  // An encoded file Android can decode: ogg, mp3, wav or m4a.
+  bytes data = 2;
+  bool music = 3;
+}
+
+message AudioId {
+  string id = 1;
+}
+
+message AudioPlay {
+  string id = 1;
+  // 0 to 1.
+  double volume = 2;
+  // 0.5 to 2, pitch and speed together.
+  double rate = 3;
+  // Extra repeats; -1 loops until stopped.
+  int32 loop = 4;
+}
+
+message AudioStream {
+  int32 stream = 1;
+}
+
+message AudioMusic {
+  string id = 1;
+  double volume = 2;
+  bool loop = 3;
+}
+
+message AudioVolume {
+  double volume = 1;
+}
+
 // Dynamic launcher shortcuts, from Android 7.1.
 // @native
 service Shortcut {

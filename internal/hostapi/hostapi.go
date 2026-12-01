@@ -33,6 +33,37 @@ type AppUpdateStart struct {
 	Mode string `json:"mode"`
 }
 
+type AudioClip struct {
+	Id    string `json:"id"`
+	Data  []byte `json:"data"`
+	Music bool   `json:"music"`
+}
+
+type AudioId struct {
+	Id string `json:"id"`
+}
+
+type AudioMusic struct {
+	Id     string  `json:"id"`
+	Volume float64 `json:"volume"`
+	Loop   bool    `json:"loop"`
+}
+
+type AudioPlay struct {
+	Id     string  `json:"id"`
+	Volume float64 `json:"volume"`
+	Rate   float64 `json:"rate"`
+	Loop   int32   `json:"loop"`
+}
+
+type AudioStream struct {
+	Stream int32 `json:"stream"`
+}
+
+type AudioVolume struct {
+	Volume float64 `json:"volume"`
+}
+
 type AuthenticateRequest struct {
 	Title                 string `json:"title"`
 	Subtitle              string `json:"subtitle"`
@@ -518,6 +549,85 @@ type hapticsPlugin struct{}
 func (hapticsPlugin) Perform(ctx context.Context, req *HapticStyle) (*Empty, error) {
 	out := new(Empty)
 	if err := native.Call(ctx, "haptics", "perform", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Audio audioPlugin
+
+type audioPlugin struct{}
+
+// Keeps the clip under its id, replacing one of the same id; an effect resolves once playable. Rejects cancelled when a later Load or Unload of the same id overtakes it.
+func (audioPlugin) Load(ctx context.Context, req *AudioClip) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "load", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) Unload(ctx context.Context, req *AudioId) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "unload", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rejects not_found for an id not loaded as an effect, paused while the app is off screen.
+func (audioPlugin) Play(ctx context.Context, req *AudioPlay) (*AudioStream, error) {
+	out := new(AudioStream)
+	if err := native.Call(ctx, "audio", "play", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) Stop(ctx context.Context, req *AudioStream) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "stop", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rejects not_found for an id not loaded as music. Pauses while the app is off screen; a track that is not looping is released when it ends.
+func (audioPlugin) MusicPlay(ctx context.Context, req *AudioMusic) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "musicPlay", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) MusicPause(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "musicPause", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) MusicResume(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "musicResume", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) MusicStop(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "musicStop", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (audioPlugin) MusicVolume(ctx context.Context, req *AudioVolume) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "audio", "musicVolume", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil
