@@ -144,6 +144,86 @@ extension ReviewPluginBase {
     }
 }
 
+/// The `appUpdate` plugin, implemented as AppUpdatePlugin.
+protocol AppUpdatePluginBase: ScorixPlugin {
+    func check(_ req: Empty, reply: Reply<AppUpdateInfo>)
+    /// Rejects unavailable when Play does not allow that mode for the update now.
+    func start(_ req: AppUpdateStart, reply: Reply<AppUpdateResult>)
+    /// Installs a downloaded flexible update; the app restarts.
+    func complete(_ req: Empty, reply: Reply<Empty>)
+}
+
+extension AppUpdatePluginBase {
+    var name: String { "appUpdate" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "check": check(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "start": start(AppUpdateStart(json: args), reply: Reply(call) { $0.toJSON() })
+        case "complete": complete(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "appUpdate has no method \(method)")
+        }
+    }
+}
+
+/// The `haptics` plugin, implemented as HapticsPlugin.
+protocol HapticsPluginBase: ScorixPlugin {
+    /// Does nothing when the user turned touch feedback off; rejects invalid_request for an unknown style.
+    func perform(_ req: HapticStyle, reply: Reply<Empty>)
+}
+
+extension HapticsPluginBase {
+    var name: String { "haptics" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "perform": perform(HapticStyle(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "haptics has no method \(method)")
+        }
+    }
+}
+
+/// The `shortcut` plugin, implemented as ShortcutPlugin.
+protocol ShortcutPluginBase: ScorixPlugin {
+    /// Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit.
+    func set(_ req: ShortcutList, reply: Reply<Empty>)
+    func list(_ req: Empty, reply: Reply<ShortcutList>)
+    func remove(_ req: ShortcutIds, reply: Reply<Empty>)
+    /// The shortcut the app was last opened from, empty when none.
+    func launch(_ req: Empty, reply: Reply<ShortcutItem>)
+}
+
+extension ShortcutPluginBase {
+    var name: String { "shortcut" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "set": set(ShortcutList(json: args), reply: Reply(call) { $0.toJSON() })
+        case "list": list(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "remove": remove(ShortcutIds(json: args), reply: Reply(call) { $0.toJSON() })
+        case "launch": launch(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "shortcut has no method \(method)")
+        }
+    }
+}
+
+/// The `link` plugin, implemented as LinkPlugin.
+protocol LinkPluginBase: ScorixPlugin {
+    /// The link the app was last opened with, empty when none.
+    func launch(_ req: Empty, reply: Reply<LinkUrl>)
+}
+
+extension LinkPluginBase {
+    var name: String { "link" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "launch": launch(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "link has no method \(method)")
+        }
+    }
+}
+
 /// The `share` plugin, implemented as SharePlugin.
 protocol SharePluginBase: ScorixPlugin {
     func share(_ req: ShareContent, reply: Reply<Empty>)
@@ -319,6 +399,75 @@ extension AppLocale {
         [
             "language": language,
             "supported": supported,
+        ]
+    }
+}
+
+struct AppUpdateInfo {
+    var availability: String = ""
+    var versionCode: Int = 0
+    var stalenessDays: Int = 0
+    var priority: Int = 0
+    var flexible: Bool = false
+    var immediate: Bool = false
+    var installStatus: String = ""
+}
+
+extension AppUpdateInfo {
+    init(json o: [String: Any]) {
+        self.init()
+        availability = o["availability"] as? String ?? ""
+        versionCode = (o["version_code"] as? NSNumber)?.intValue ?? 0
+        stalenessDays = (o["staleness_days"] as? NSNumber)?.intValue ?? 0
+        priority = (o["priority"] as? NSNumber)?.intValue ?? 0
+        flexible = o["flexible"] as? Bool ?? false
+        immediate = o["immediate"] as? Bool ?? false
+        installStatus = o["install_status"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "availability": availability,
+            "version_code": versionCode,
+            "staleness_days": stalenessDays,
+            "priority": priority,
+            "flexible": flexible,
+            "immediate": immediate,
+            "install_status": installStatus,
+        ]
+    }
+}
+
+struct AppUpdateResult {
+    var accepted: Bool = false
+}
+
+extension AppUpdateResult {
+    init(json o: [String: Any]) {
+        self.init()
+        accepted = o["accepted"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "accepted": accepted,
+        ]
+    }
+}
+
+struct AppUpdateStart {
+    var mode: String = ""
+}
+
+extension AppUpdateStart {
+    init(json o: [String: Any]) {
+        self.init()
+        mode = o["mode"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "mode": mode,
         ]
     }
 }
@@ -637,6 +786,26 @@ extension FileRewrite {
     }
 }
 
+struct HapticStyle {
+    var kind: String = ""
+    var style: String = ""
+}
+
+extension HapticStyle {
+    init(json o: [String: Any]) {
+        self.init()
+        kind = o["kind"] as? String ?? ""
+        style = o["style"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "kind": kind,
+            "style": style,
+        ]
+    }
+}
+
 struct KeystoreAlias {
     var alias: String = ""
 }
@@ -670,6 +839,23 @@ extension KeystoreData {
         [
             "alias": alias,
             "data": data.base64EncodedString(),
+        ]
+    }
+}
+
+struct LinkUrl {
+    var url: String = ""
+}
+
+extension LinkUrl {
+    init(json o: [String: Any]) {
+        self.init()
+        url = o["url"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "url": url,
         ]
     }
 }
@@ -1080,6 +1266,66 @@ extension ShareContent {
             "file_name": fileName,
             "mime": mime,
             "data": data.base64EncodedString(),
+        ]
+    }
+}
+
+struct ShortcutIds {
+    var ids: [String] = []
+}
+
+extension ShortcutIds {
+    init(json o: [String: Any]) {
+        self.init()
+        ids = (o["ids"] as? [Any] ?? []).map { $0 as? String ?? "" }
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "ids": ids,
+        ]
+    }
+}
+
+struct ShortcutItem {
+    var id: String = ""
+    var label: String = ""
+    var icon: String = ""
+    var route: String = ""
+}
+
+extension ShortcutItem {
+    init(json o: [String: Any]) {
+        self.init()
+        id = o["id"] as? String ?? ""
+        label = o["label"] as? String ?? ""
+        icon = o["icon"] as? String ?? ""
+        route = o["route"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id": id,
+            "label": label,
+            "icon": icon,
+            "route": route,
+        ]
+    }
+}
+
+struct ShortcutList {
+    var items: [ShortcutItem] = []
+}
+
+extension ShortcutList {
+    init(json o: [String: Any]) {
+        self.init()
+        items = (o["items"] as? [Any] ?? []).map { ShortcutItem(json: $0 as? [String: Any] ?? [:]) }
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "items": items.map { $0.toJSON() },
         ]
     }
 }

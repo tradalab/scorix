@@ -45,7 +45,7 @@ func GenerateHostAPI(root string, check bool) error {
 	if err != nil {
 		return fmt.Errorf("host.proto: %w", err)
 	}
-	kt.Host, kt.Vis = true, "internal "
+	kt.Host = true
 	sw, err := swiftNatives(pf)
 	if err != nil {
 		return fmt.Errorf("host.proto: %w", err)

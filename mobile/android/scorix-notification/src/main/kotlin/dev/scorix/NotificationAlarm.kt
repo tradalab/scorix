@@ -11,8 +11,6 @@ import android.os.Build
 import org.json.JSONArray
 import org.json.JSONException
 
-// Declared by the manifest scorix mobile sync writes, not the library's: the boot receiver and
-// its permission belong only to apps that schedule.
 class NotificationAlarm : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // Reboot, update and a clock change all drop or skew the alarm; firing on any of them is
@@ -73,7 +71,7 @@ class NotificationAlarm : BroadcastReceiver() {
             c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
         @Synchronized
-        private fun fire(c: Context) {
+        fun fire(c: Context) {
             val rest = postDue(c, load(c))
             save(c, rest)
             arm(c, rest)

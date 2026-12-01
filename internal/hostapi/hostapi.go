@@ -15,6 +15,24 @@ type AppLocale struct {
 	Supported bool   `json:"supported"`
 }
 
+type AppUpdateInfo struct {
+	Availability  string `json:"availability"`
+	VersionCode   int64  `json:"version_code"`
+	StalenessDays int32  `json:"staleness_days"`
+	Priority      int32  `json:"priority"`
+	Flexible      bool   `json:"flexible"`
+	Immediate     bool   `json:"immediate"`
+	InstallStatus string `json:"install_status"`
+}
+
+type AppUpdateResult struct {
+	Accepted bool `json:"accepted"`
+}
+
+type AppUpdateStart struct {
+	Mode string `json:"mode"`
+}
+
 type AuthenticateRequest struct {
 	Title                 string `json:"title"`
 	Subtitle              string `json:"subtitle"`
@@ -94,6 +112,11 @@ type FileRewrite struct {
 	Data []byte `json:"data"`
 }
 
+type HapticStyle struct {
+	Kind  string `json:"kind"`
+	Style string `json:"style"`
+}
+
 type KeystoreAlias struct {
 	Alias string `json:"alias"`
 }
@@ -101,6 +124,10 @@ type KeystoreAlias struct {
 type KeystoreData struct {
 	Alias string `json:"alias"`
 	Data  []byte `json:"data"`
+}
+
+type LinkUrl struct {
+	Url string `json:"url"`
 }
 
 type LocationRequest struct {
@@ -206,6 +233,21 @@ type ShareContent struct {
 	FileName    string `json:"file_name"`
 	Mime        string `json:"mime"`
 	Data        []byte `json:"data"`
+}
+
+type ShortcutIds struct {
+	Ids []string `json:"ids"`
+}
+
+type ShortcutItem struct {
+	Id    string `json:"id"`
+	Label string `json:"label"`
+	Icon  string `json:"icon"`
+	Route string `json:"route"`
+}
+
+type ShortcutList struct {
+	Items []ShortcutItem `json:"items"`
 }
 
 type TreeFile struct {
@@ -433,6 +475,100 @@ type reviewPlugin struct{}
 func (reviewPlugin) Request(ctx context.Context, req *Empty) (*ReviewOutcome, error) {
 	out := new(ReviewOutcome)
 	if err := native.Call(ctx, "review", "request", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var AppUpdate appUpdatePlugin
+
+type appUpdatePlugin struct{}
+
+func (appUpdatePlugin) Check(ctx context.Context, req *Empty) (*AppUpdateInfo, error) {
+	out := new(AppUpdateInfo)
+	if err := native.Call(ctx, "appUpdate", "check", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rejects unavailable when Play does not allow that mode for the update now.
+func (appUpdatePlugin) Start(ctx context.Context, req *AppUpdateStart) (*AppUpdateResult, error) {
+	out := new(AppUpdateResult)
+	if err := native.Call(ctx, "appUpdate", "start", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Installs a downloaded flexible update; the app restarts.
+func (appUpdatePlugin) Complete(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "appUpdate", "complete", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Haptics hapticsPlugin
+
+type hapticsPlugin struct{}
+
+// Does nothing when the user turned touch feedback off; rejects invalid_request for an unknown style.
+func (hapticsPlugin) Perform(ctx context.Context, req *HapticStyle) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "haptics", "perform", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Shortcut shortcutPlugin
+
+type shortcutPlugin struct{}
+
+// Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit.
+func (shortcutPlugin) Set(ctx context.Context, req *ShortcutList) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "shortcut", "set", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (shortcutPlugin) List(ctx context.Context, req *Empty) (*ShortcutList, error) {
+	out := new(ShortcutList)
+	if err := native.Call(ctx, "shortcut", "list", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (shortcutPlugin) Remove(ctx context.Context, req *ShortcutIds) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "shortcut", "remove", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// The shortcut the app was last opened from, empty when none.
+func (shortcutPlugin) Launch(ctx context.Context, req *Empty) (*ShortcutItem, error) {
+	out := new(ShortcutItem)
+	if err := native.Call(ctx, "shortcut", "launch", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Link linkPlugin
+
+type linkPlugin struct{}
+
+// The link the app was last opened with, empty when none.
+func (linkPlugin) Launch(ctx context.Context, req *Empty) (*LinkUrl, error) {
+	out := new(LinkUrl)
+	if err := native.Call(ctx, "link", "launch", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil

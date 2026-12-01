@@ -16,6 +16,7 @@ import android.os.Build
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import dev.scorix.widget.R
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -82,6 +83,11 @@ open class ScorixWidget : AppWidgetProvider() {
         @Synchronized
         fun setTheme(c: Context, theme: String) {
             c.getSharedPreferences("scorix.widget", Context.MODE_PRIVATE).edit().putString(THEME, theme).apply()
+            refreshAll(c)
+        }
+
+        @Synchronized
+        fun refreshAll(c: Context) {
             @Suppress("DEPRECATION")
             val receivers = c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_RECEIVERS or PackageManager.GET_META_DATA).receivers
             receivers?.filter { it.metaData?.getString(KIND) != null }?.forEach { refresh(c, ComponentName(c, it.name)) }
@@ -126,7 +132,7 @@ open class ScorixWidget : AppWidgetProvider() {
             val entry = if (due < 0) t.fallback else sorted[due]
 
             val wm = AppWidgetManager.getInstance(c)
-            val open = Notifications.open(c, t.url)
+            val open = ScorixLaunch.open(c, t.url)
             val sizes = SIZES[meta.getString(LAYOUT)]
             val p = palette(c)
             if (preview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -192,7 +198,7 @@ open class ScorixWidget : AppWidgetProvider() {
         private fun pick(sizes: List<Card>, w: Float, h: Float) = sizes.filter { it.w <= w && it.h <= h }
             .minByOrNull { (it.w - w) * (it.w - w) + (it.h - h) * (it.h - h) } ?: sizes[0]
 
-        @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+        @android.annotation.TargetApi(Build.VERSION_CODES.S)
         private fun sized(c: Context, sizes: List<Card>, e: WidgetEntry, open: PendingIntent, p: Palette?) =
             RemoteViews(sizes.associate { SizeF(it.w, it.h) to card(c, it, e, open, p) })
 
@@ -278,7 +284,7 @@ open class ScorixWidget : AppWidgetProvider() {
             }
             v.setTextViewText(R.id.scorix_widget_cell_text, cell.text)
             show(v, R.id.scorix_widget_cell_sub, cell.sub)
-            if (cell.url.isNotEmpty()) v.setOnClickPendingIntent(R.id.scorix_widget_cell, Notifications.open(c, cell.url))
+            if (cell.url.isNotEmpty()) v.setOnClickPendingIntent(R.id.scorix_widget_cell, ScorixLaunch.open(c, cell.url))
             return v
         }
 

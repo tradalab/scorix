@@ -21,7 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "{{ .Name }}"
 include(":app")
-
-// Copied by `scorix mobile sync` at the go.mod version, so its JNI side matches the Go driver.
-include(":scorix")
-project(":scorix").projectDir = file(".scorix/host")
+apply(from = ".scorix/settings.gradle")

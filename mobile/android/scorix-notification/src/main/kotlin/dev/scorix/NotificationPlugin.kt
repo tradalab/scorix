@@ -159,17 +159,10 @@ internal object Notifications {
             .setContentText(req.text)
             .setStyle(Notification.BigTextStyle().bigText(req.text))
             .setAutoCancel(true)
-            .setContentIntent(open(c, req.url))
-        for (btn in req.buttons) b.addAction(Notification.Action.Builder(null as Icon?, btn.label, open(c, btn.url)).build())
+            .setContentIntent(ScorixLaunch.open(c, req.url))
+        for (btn in req.buttons) b.addAction(Notification.Action.Builder(null as Icon?, btn.label, ScorixLaunch.open(c, btn.url)).build())
         // A keyed one replaces itself by tag; keyless ones each take a new id.
         if (req.key.isEmpty()) nm.notify(next++, b.build()) else nm.notify(req.key, 0, b.build())
         return true
-    }
-
-    // The launcher named explicitly, so a click needs no intent filter; Go reads the url as a deep link.
-    fun open(c: Context, url: String): PendingIntent {
-        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName) ?: Intent()
-        val intent = if (url.isEmpty()) launch else Intent(Intent.ACTION_VIEW, Uri.parse(url)).setComponent(launch.component)
-        return PendingIntent.getActivity(c, url.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

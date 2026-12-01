@@ -17,6 +17,7 @@ var (
 	mobileDevURL       string
 	mobileDocker       bool
 	mobileSimulator    bool
+	mobileReport       string
 )
 
 var mobileCmd = &cobra.Command{
@@ -39,6 +40,7 @@ func mobileSub(use, short string, run func(cmd *cobra.Command, opt runner.Mobile
 			DevURL:       mobileDevURL,
 			Docker:       mobileDocker,
 			Simulator:    mobileSimulator,
+			Report:       mobileReport,
 		})
 	})
 	c.Flags().StringVarP(&mobileDir, "dir", "d", ".", "project root directory")
@@ -58,6 +60,7 @@ func init() {
 		})
 	buildCmd.Flags().BoolVar(&mobileRelease, "release", false, "release build, R8 on; signed when SCORIX_ANDROID_KEYSTORE and its password vars are set")
 	buildCmd.Flags().BoolVar(&mobileBundle, "aab", false, "Android App Bundle for the store instead of an APK (needs --release)")
+	buildCmd.Flags().StringVar(&mobileReport, "report", "", "android: also write the merged manifest's permission report as JSON to this file, for the Play Console answers")
 	buildCmd.Flags().BoolVar(&mobileDocker, "docker", false, "build in scorix's Android image: needs only docker, not an SDK or JDK (linux/amd64 hosts; SDK cached in SCORIX_ANDROID_CACHE)")
 
 	devCmd := mobileSub("dev", "Build a debug APK, run it on a device or emulator and follow its log; HMR when the app has a shell",

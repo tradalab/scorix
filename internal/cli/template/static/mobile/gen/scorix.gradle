@@ -55,6 +55,9 @@ android {
     // A provider class and info file per android.widgets entry, written by `scorix mobile sync`.
     sourceSets.main.java.srcDirs += rootProject.file('.scorix/widgets/kotlin')
     sourceSets.main.res.srcDirs += rootProject.file('.scorix/widgets/res')
+    // Static launcher shortcuts from android.shortcuts; debug names its own application ID.
+    sourceSets.main.res.srcDirs += rootProject.file('.scorix/shortcuts/main/res')
+    sourceSets.debug.res.srcDirs += rootProject.file('.scorix/shortcuts/debug/res')
 }
 
 // Permissions and intent filters that follow from scorix.yaml, merged over app/src/main's manifest.
@@ -70,4 +73,7 @@ plugins.withId('org.jetbrains.kotlin.android') {
 
 dependencies {
     implementation project(':scorix')
+{{- range .Modules }}
+    implementation project(':{{ . }}')
+{{- end }}
 }

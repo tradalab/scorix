@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The `keystore` plugin, implemented as KeystorePlugin. */
-internal abstract class KeystorePluginBase : ScorixPlugin {
+abstract class KeystorePluginBase : ScorixPlugin {
     final override val name = "keystore"
 
     abstract fun seal(req: KeystoreData, reply: Reply<Sealed>)
@@ -27,7 +27,7 @@ internal abstract class KeystorePluginBase : ScorixPlugin {
 }
 
 /** The `biometric` plugin, implemented as BiometricPlugin. */
-internal abstract class BiometricPluginBase : ScorixPlugin {
+abstract class BiometricPluginBase : ScorixPlugin {
     final override val name = "biometric"
 
     abstract fun status(req: Empty, reply: Reply<BiometricStatus>)
@@ -45,7 +45,7 @@ internal abstract class BiometricPluginBase : ScorixPlugin {
 }
 
 /** The `clipboard` plugin, implemented as ClipboardPlugin. */
-internal abstract class ClipboardPluginBase : ScorixPlugin {
+abstract class ClipboardPluginBase : ScorixPlugin {
     final override val name = "clipboard"
 
     abstract fun read(req: Empty, reply: Reply<PlainText>)
@@ -62,7 +62,7 @@ internal abstract class ClipboardPluginBase : ScorixPlugin {
 }
 
 /** The `dialog` plugin, implemented as DialogPlugin. */
-internal abstract class DialogPluginBase : ScorixPlugin {
+abstract class DialogPluginBase : ScorixPlugin {
     final override val name = "dialog"
 
     /** Rejects canceled when nothing is picked. */
@@ -98,7 +98,7 @@ internal abstract class DialogPluginBase : ScorixPlugin {
 }
 
 /** The `scanner` plugin, implemented as ScannerPlugin. */
-internal abstract class ScannerPluginBase : ScorixPlugin {
+abstract class ScannerPluginBase : ScorixPlugin {
     final override val name = "scanner"
 
     /** Rejects canceled, denied or failed. */
@@ -117,7 +117,7 @@ internal abstract class ScannerPluginBase : ScorixPlugin {
 }
 
 /** The `browser` plugin, implemented as BrowserPlugin. */
-internal abstract class BrowserPluginBase : ScorixPlugin {
+abstract class BrowserPluginBase : ScorixPlugin {
     final override val name = "browser"
 
     abstract fun open(req: BrowserUrl, reply: Reply<Empty>)
@@ -131,7 +131,7 @@ internal abstract class BrowserPluginBase : ScorixPlugin {
 }
 
 /** The `review` plugin, implemented as ReviewPlugin. */
-internal abstract class ReviewPluginBase : ScorixPlugin {
+abstract class ReviewPluginBase : ScorixPlugin {
     final override val name = "review"
 
     /** Shows Play's in-app review sheet, or opens the store listing when the sheet cannot appear. */
@@ -145,8 +145,85 @@ internal abstract class ReviewPluginBase : ScorixPlugin {
     }
 }
 
+/** The `appUpdate` plugin, implemented as AppUpdatePlugin. */
+abstract class AppUpdatePluginBase : ScorixPlugin {
+    final override val name = "appUpdate"
+
+    abstract fun check(req: Empty, reply: Reply<AppUpdateInfo>)
+
+    /** Rejects unavailable when Play does not allow that mode for the update now. */
+    abstract fun start(req: AppUpdateStart, reply: Reply<AppUpdateResult>)
+
+    /** Installs a downloaded flexible update; the app restarts. */
+    abstract fun complete(req: Empty, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "check" -> check(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "start" -> start(AppUpdateStart.fromJson(args), Reply(call) { it.toJson() })
+            "complete" -> complete(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "appUpdate has no method $method")
+        }
+    }
+}
+
+/** The `haptics` plugin, implemented as HapticsPlugin. */
+abstract class HapticsPluginBase : ScorixPlugin {
+    final override val name = "haptics"
+
+    /** Does nothing when the user turned touch feedback off; rejects invalid_request for an unknown style. */
+    abstract fun perform(req: HapticStyle, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "perform" -> perform(HapticStyle.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "haptics has no method $method")
+        }
+    }
+}
+
+/** The `shortcut` plugin, implemented as ShortcutPlugin. */
+abstract class ShortcutPluginBase : ScorixPlugin {
+    final override val name = "shortcut"
+
+    /** Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit. */
+    abstract fun set(req: ShortcutList, reply: Reply<Empty>)
+
+    abstract fun list(req: Empty, reply: Reply<ShortcutList>)
+
+    abstract fun remove(req: ShortcutIds, reply: Reply<Empty>)
+
+    /** The shortcut the app was last opened from, empty when none. */
+    abstract fun launch(req: Empty, reply: Reply<ShortcutItem>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "set" -> set(ShortcutList.fromJson(args), Reply(call) { it.toJson() })
+            "list" -> list(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "remove" -> remove(ShortcutIds.fromJson(args), Reply(call) { it.toJson() })
+            "launch" -> launch(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "shortcut has no method $method")
+        }
+    }
+}
+
+/** The `link` plugin, implemented as LinkPlugin. */
+abstract class LinkPluginBase : ScorixPlugin {
+    final override val name = "link"
+
+    /** The link the app was last opened with, empty when none. */
+    abstract fun launch(req: Empty, reply: Reply<LinkUrl>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "launch" -> launch(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "link has no method $method")
+        }
+    }
+}
+
 /** The `share` plugin, implemented as SharePlugin. */
-internal abstract class SharePluginBase : ScorixPlugin {
+abstract class SharePluginBase : ScorixPlugin {
     final override val name = "share"
 
     abstract fun share(req: ShareContent, reply: Reply<Empty>)
@@ -160,7 +237,7 @@ internal abstract class SharePluginBase : ScorixPlugin {
 }
 
 /** The `location` plugin, implemented as LocationPlugin. */
-internal abstract class LocationPluginBase : ScorixPlugin {
+abstract class LocationPluginBase : ScorixPlugin {
     final override val name = "location"
 
     /** Asks for the permission first, and once per process asks to upgrade to precise location when only approximate was granted; rejects denied when refused, disabled when location is off, timeout when no fix came within timeout_ms. Waits for a fix within 25 m, settles for 100 m after 10 s, else the best by the timeout. */
@@ -175,7 +252,7 @@ internal abstract class LocationPluginBase : ScorixPlugin {
 }
 
 /** The `bluetooth` plugin, implemented as BluetoothPlugin. */
-internal abstract class BluetoothPluginBase : ScorixPlugin {
+abstract class BluetoothPluginBase : ScorixPlugin {
     final override val name = "bluetooth"
 
     abstract fun associate(req: BtService, reply: Reply<BtDevice>)
@@ -213,7 +290,7 @@ internal abstract class BluetoothPluginBase : ScorixPlugin {
 }
 
 /** The `notification` plugin, implemented as NotificationPlugin. */
-internal abstract class NotificationPluginBase : ScorixPlugin {
+abstract class NotificationPluginBase : ScorixPlugin {
     final override val name = "notification"
 
     /** Asks for the permission first on Android 13 and later; rejects denied when refused. */
@@ -252,7 +329,7 @@ internal abstract class NotificationPluginBase : ScorixPlugin {
 }
 
 /** The `widget` plugin, implemented as WidgetPlugin. */
-internal abstract class WidgetPluginBase : ScorixPlugin {
+abstract class WidgetPluginBase : ScorixPlugin {
     final override val name = "widget"
 
     /** Replaces the kind's timeline and redraws every placed widget of it now. */
@@ -275,7 +352,7 @@ internal abstract class WidgetPluginBase : ScorixPlugin {
 }
 
 /** The `locale` plugin, implemented as LocalePlugin. */
-internal abstract class LocalePluginBase : ScorixPlugin {
+abstract class LocalePluginBase : ScorixPlugin {
     final override val name = "locale"
 
     abstract fun get(req: Empty, reply: Reply<AppLocale>)
@@ -293,7 +370,7 @@ internal abstract class LocalePluginBase : ScorixPlugin {
 }
 
 /** The `capture` plugin, implemented as CapturePlugin. */
-internal abstract class CapturePluginBase : ScorixPlugin {
+abstract class CapturePluginBase : ScorixPlugin {
     final override val name = "capture"
 
     /** Rejects unavailable when no page is laid out on screen. */
@@ -307,7 +384,7 @@ internal abstract class CapturePluginBase : ScorixPlugin {
     }
 }
 
-internal data class AppLocale(
+data class AppLocale(
     val language: String = "",
     val supported: Boolean = false,
 ) {
@@ -323,7 +400,64 @@ internal data class AppLocale(
     }
 }
 
-internal data class AuthenticateRequest(
+data class AppUpdateInfo(
+    val availability: String = "",
+    val versionCode: Long = 0L,
+    val stalenessDays: Int = 0,
+    val priority: Int = 0,
+    val flexible: Boolean = false,
+    val immediate: Boolean = false,
+    val installStatus: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("availability", availability)
+        .put("version_code", versionCode)
+        .put("staleness_days", stalenessDays)
+        .put("priority", priority)
+        .put("flexible", flexible)
+        .put("immediate", immediate)
+        .put("install_status", installStatus)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AppUpdateInfo(
+            availability = o.optString("availability"),
+            versionCode = o.optLong("version_code"),
+            stalenessDays = o.optInt("staleness_days"),
+            priority = o.optInt("priority"),
+            flexible = o.optBoolean("flexible"),
+            immediate = o.optBoolean("immediate"),
+            installStatus = o.optString("install_status"),
+        )
+    }
+}
+
+data class AppUpdateResult(
+    val accepted: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("accepted", accepted)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AppUpdateResult(
+            accepted = o.optBoolean("accepted"),
+        )
+    }
+}
+
+data class AppUpdateStart(
+    val mode: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("mode", mode)
+
+    companion object {
+        fun fromJson(o: JSONObject) = AppUpdateStart(
+            mode = o.optString("mode"),
+        )
+    }
+}
+
+data class AuthenticateRequest(
     val title: String = "",
     val subtitle: String = "",
     val allowDeviceCredential: Boolean = false,
@@ -345,7 +479,7 @@ internal data class AuthenticateRequest(
     }
 }
 
-internal data class BiometricStatus(
+data class BiometricStatus(
     val biometric: Boolean = false,
     val deviceCredential: Boolean = false,
 ) {
@@ -361,7 +495,7 @@ internal data class BiometricStatus(
     }
 }
 
-internal data class BrowserUrl(
+data class BrowserUrl(
     val url: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -374,7 +508,7 @@ internal data class BrowserUrl(
     }
 }
 
-internal data class BtAddress(
+data class BtAddress(
     val address: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -387,7 +521,7 @@ internal data class BtAddress(
     }
 }
 
-internal data class BtCharacteristic(
+data class BtCharacteristic(
     val address: String = "",
     val service: String = "",
     val characteristic: String = "",
@@ -406,7 +540,7 @@ internal data class BtCharacteristic(
     }
 }
 
-internal data class BtDevice(
+data class BtDevice(
     val address: String = "",
     val name: String = "",
 ) {
@@ -422,7 +556,7 @@ internal data class BtDevice(
     }
 }
 
-internal data class BtDevices(
+data class BtDevices(
     val devices: List<BtDevice> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -435,7 +569,7 @@ internal data class BtDevices(
     }
 }
 
-internal data class BtLine(
+data class BtLine(
     val address: String = "",
     val uuid: String = "",
     val line: ByteArray = ByteArray(0),
@@ -454,7 +588,7 @@ internal data class BtLine(
     }
 }
 
-internal data class BtObserve(
+data class BtObserve(
     val address: String = "",
     val on: Boolean = false,
 ) {
@@ -470,7 +604,7 @@ internal data class BtObserve(
     }
 }
 
-internal data class BtService(
+data class BtService(
     val service: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -483,7 +617,7 @@ internal data class BtService(
     }
 }
 
-internal data class BtValue(
+data class BtValue(
     val value: ByteArray = ByteArray(0),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -496,7 +630,7 @@ internal data class BtValue(
     }
 }
 
-internal data class BtWrite(
+data class BtWrite(
     val address: String = "",
     val service: String = "",
     val characteristic: String = "",
@@ -518,7 +652,7 @@ internal data class BtWrite(
     }
 }
 
-internal data class ClipWrite(
+data class ClipWrite(
     val text: String = "",
     val sensitive: Boolean = false,
     val clearAfterMs: Long = 0L,
@@ -537,7 +671,7 @@ internal data class ClipWrite(
     }
 }
 
-internal data class DocumentName(
+data class DocumentName(
     val name: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -550,7 +684,7 @@ internal data class DocumentName(
     }
 }
 
-internal class Empty {
+class Empty {
     fun toJson() = JSONObject()
 
     companion object {
@@ -559,7 +693,7 @@ internal class Empty {
     }
 }
 
-internal data class FileRewrite(
+data class FileRewrite(
     val uri: String = "",
     val data: ByteArray = ByteArray(0),
 ) {
@@ -575,7 +709,23 @@ internal data class FileRewrite(
     }
 }
 
-internal data class KeystoreAlias(
+data class HapticStyle(
+    val kind: String = "",
+    val style: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("kind", kind)
+        .put("style", style)
+
+    companion object {
+        fun fromJson(o: JSONObject) = HapticStyle(
+            kind = o.optString("kind"),
+            style = o.optString("style"),
+        )
+    }
+}
+
+data class KeystoreAlias(
     val alias: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -588,7 +738,7 @@ internal data class KeystoreAlias(
     }
 }
 
-internal data class KeystoreData(
+data class KeystoreData(
     val alias: String = "",
     val data: ByteArray = ByteArray(0),
 ) {
@@ -604,7 +754,20 @@ internal data class KeystoreData(
     }
 }
 
-internal data class LocationRequest(
+data class LinkUrl(
+    val url: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("url", url)
+
+    companion object {
+        fun fromJson(o: JSONObject) = LinkUrl(
+            url = o.optString("url"),
+        )
+    }
+}
+
+data class LocationRequest(
     val maxAgeMs: Long = 0L,
     val timeoutMs: Long = 0L,
     val coarse: Boolean = false,
@@ -623,7 +786,7 @@ internal data class LocationRequest(
     }
 }
 
-internal data class MessageBox(
+data class MessageBox(
     val title: String = "",
     val text: String = "",
 ) {
@@ -639,7 +802,7 @@ internal data class MessageBox(
     }
 }
 
-internal data class MimeFilter(
+data class MimeFilter(
     val mime: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -652,7 +815,7 @@ internal data class MimeFilter(
     }
 }
 
-internal data class NewDocument(
+data class NewDocument(
     val fileName: String = "",
     val mime: String = "",
     val data: ByteArray = ByteArray(0),
@@ -671,7 +834,7 @@ internal data class NewDocument(
     }
 }
 
-internal data class NotificationButton(
+data class NotificationButton(
     val label: String = "",
     val url: String = "",
 ) {
@@ -687,7 +850,7 @@ internal data class NotificationButton(
     }
 }
 
-internal data class NotificationContent(
+data class NotificationContent(
     val key: String = "",
     val title: String = "",
     val text: String = "",
@@ -712,7 +875,7 @@ internal data class NotificationContent(
     }
 }
 
-internal data class NotificationDelivery(
+data class NotificationDelivery(
     val enabled: Boolean = false,
     val exactAlarms: Boolean = false,
     val unrestricted: Boolean = false,
@@ -731,7 +894,7 @@ internal data class NotificationDelivery(
     }
 }
 
-internal data class NotificationKeys(
+data class NotificationKeys(
     val keys: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -744,7 +907,7 @@ internal data class NotificationKeys(
     }
 }
 
-internal data class NotificationSchedule(
+data class NotificationSchedule(
     val items: List<ScheduledNotification> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -757,7 +920,7 @@ internal data class NotificationSchedule(
     }
 }
 
-internal data class NotificationSettings(
+data class NotificationSettings(
     val page: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -770,7 +933,7 @@ internal data class NotificationSettings(
     }
 }
 
-internal data class PageImage(
+data class PageImage(
     val png: ByteArray = ByteArray(0),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -783,7 +946,7 @@ internal data class PageImage(
     }
 }
 
-internal data class PickedDocument(
+data class PickedDocument(
     val name: String = "",
     val data: ByteArray = ByteArray(0),
 ) {
@@ -799,7 +962,7 @@ internal data class PickedDocument(
     }
 }
 
-internal data class PickedPlace(
+data class PickedPlace(
     val id: String = "",
     val name: String = "",
 ) {
@@ -815,7 +978,7 @@ internal data class PickedPlace(
     }
 }
 
-internal data class PlainText(
+data class PlainText(
     val text: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -828,7 +991,7 @@ internal data class PlainText(
     }
 }
 
-internal data class Position(
+data class Position(
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
     val accuracyM: Double = 0.0,
@@ -865,7 +1028,7 @@ internal data class Position(
     }
 }
 
-internal data class ReviewOutcome(
+data class ReviewOutcome(
     val shown: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -878,7 +1041,7 @@ internal data class ReviewOutcome(
     }
 }
 
-internal data class ScheduledNotification(
+data class ScheduledNotification(
     val atMs: Long = 0L,
     val content: NotificationContent = NotificationContent(),
 ) {
@@ -894,7 +1057,7 @@ internal data class ScheduledNotification(
     }
 }
 
-internal data class Sealed(
+data class Sealed(
     val data: ByteArray = ByteArray(0),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -907,7 +1070,7 @@ internal data class Sealed(
     }
 }
 
-internal data class ShareContent(
+data class ShareContent(
     val title: String = "",
     val text: String = "",
     val url: String = "",
@@ -938,7 +1101,55 @@ internal data class ShareContent(
     }
 }
 
-internal data class TreeFile(
+data class ShortcutIds(
+    val ids: List<String> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("ids", JSONArray().apply { ids.forEach { put(it) } })
+
+    companion object {
+        fun fromJson(o: JSONObject) = ShortcutIds(
+            ids = o.optJSONArray("ids")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
+        )
+    }
+}
+
+data class ShortcutItem(
+    val id: String = "",
+    val label: String = "",
+    val icon: String = "",
+    val route: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("label", label)
+        .put("icon", icon)
+        .put("route", route)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ShortcutItem(
+            id = o.optString("id"),
+            label = o.optString("label"),
+            icon = o.optString("icon"),
+            route = o.optString("route"),
+        )
+    }
+}
+
+data class ShortcutList(
+    val items: List<ShortcutItem> = emptyList(),
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
+
+    companion object {
+        fun fromJson(o: JSONObject) = ShortcutList(
+            items = o.optJSONArray("items")?.let { a -> List(a.length()) { ShortcutItem.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+        )
+    }
+}
+
+data class TreeFile(
     val tree: String = "",
     val name: String = "",
     val mime: String = "",
@@ -960,7 +1171,7 @@ internal data class TreeFile(
     }
 }
 
-internal data class WidgetCell(
+data class WidgetCell(
     val text: String = "",
     val sub: String = "",
     val atMs: Long = 0L,
@@ -991,7 +1202,7 @@ internal data class WidgetCell(
     }
 }
 
-internal data class WidgetEntry(
+data class WidgetEntry(
     val atMs: Long = 0L,
     val caption: String = "",
     val title: String = "",
@@ -1022,7 +1233,7 @@ internal data class WidgetEntry(
     }
 }
 
-internal data class WidgetKind(
+data class WidgetKind(
     val kind: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -1035,7 +1246,7 @@ internal data class WidgetKind(
     }
 }
 
-internal data class WidgetRow(
+data class WidgetRow(
     val label: String = "",
     val value: String = "",
     val accent: Boolean = false,
@@ -1054,7 +1265,7 @@ internal data class WidgetRow(
     }
 }
 
-internal data class WidgetTheme(
+data class WidgetTheme(
     val theme: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -1067,7 +1278,7 @@ internal data class WidgetTheme(
     }
 }
 
-internal data class WidgetTimeline(
+data class WidgetTimeline(
     val url: String = "",
     val entries: List<WidgetEntry> = emptyList(),
     val expiresMs: Long = 0L,

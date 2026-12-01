@@ -183,7 +183,11 @@ func mobileBuildDocker(ctx context.Context, opt MobileOptions, res *MobileResult
 	fmt.Printf("==> Building in docker (%s)\n", d.Image)
 	var stdout bytes.Buffer
 	runErr := d.run(ctx, &stdout, inner...)
-	return readInnerResult(stdout.Bytes(), runErr, res)
+	err = readInnerResult(stdout.Bytes(), runErr, res)
+	if werr := writeManifestReport(opt.Report, res.Manifest); werr != nil && err == nil {
+		err = werr
+	}
+	return err
 }
 
 // readInnerResult adopts the container's --json envelope as this command's own result.

@@ -1,0 +1,1 @@
+-keep class dev.scorix.biometric.Registrar { <init>(); }

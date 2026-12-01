@@ -81,11 +81,15 @@ object ScorixHost {
     internal var covering = 0
     private var hidden = false
 
-    init {
-        for (p in listOf(KeystorePlugin(), BiometricPlugin(), ClipboardPlugin(), DialogPlugin(), ScannerPlugin(), BrowserPlugin(), ReviewPlugin(), SharePlugin(), LocationPlugin(), BluetoothPlugin(), NotificationPlugin(), WidgetPlugin(), LocalePlugin(), CapturePlugin())) plugins[p.name] = p
+    private var builtins = false
+
+    internal fun builtins(context: Context) {
+        if (builtins) return
+        builtins = true
+        for (r in ScorixRegistrar.all(context)) for (p in r.plugins(context)) plugins[p.name] = p
     }
 
-    internal fun currentActivity(): Activity? = activity
+    fun currentActivity(): Activity? = activity
     internal fun currentWebView(): WebView? = webView
 
     internal fun goBack(): Boolean {
@@ -96,7 +100,7 @@ object ScorixHost {
     }
 
     // For screenless work: the Activity may be gone when it runs, the application is not.
-    @Volatile internal var appContext: Context? = null
+    @Volatile var appContext: Context? = null
         private set
 
     // An app plugin may replace a built-in one of the same name.
@@ -201,6 +205,7 @@ object ScorixHost {
     internal fun attach(activity: Activity, library: String) {
         this.activity = activity
         appContext = activity.applicationContext
+        for (r in ScorixRegistrar.all(activity)) r.onAttach(activity)
         if (!started) {
             started = true
             System.loadLibrary(library)
@@ -223,11 +228,26 @@ object ScorixHost {
 
     // Go decides whether the scheme is one the app declared (app.protocols), as for argv.
     internal fun openIntent(activity: Activity, intent: Intent?) {
-        if (this.activity !== activity || intent?.action != Intent.ACTION_VIEW) return
+        if (this.activity !== activity || intent == null) return
         // Reopened from Recents: Android replays the task's first intent, an already delivered link.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Shortcuts.ACTION) return Shortcuts.opened(activity, intent)
+        if (intent.action != Intent.ACTION_VIEW) return
         val url = intent.dataString ?: return
+        if ((intent.scheme == "https" || intent.scheme == "http") && declaredLink(activity, intent)) {
+            launchLink = url
+            emit("mod:link:opened", JSONObject().put("url", url))
+        }
         ScorixNative.openURL(url.toByteArray(Charsets.UTF_8))
+    }
+
+    @Volatile internal var launchLink = ""
+        private set
+
+    private fun declaredLink(activity: Activity, intent: Intent): Boolean {
+        val probe = Intent(Intent.ACTION_VIEW, intent.data).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(activity.packageName)
+        @Suppress("DEPRECATION")
+        return activity.packageManager.queryIntentActivities(probe, 0).isNotEmpty()
     }
 
     // A replaced Activity stops after its successor starts; its late onStop would wrongly report background.

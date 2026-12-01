@@ -18,6 +18,7 @@ open class ScorixActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScorixHost.builtins(applicationContext)
         ScorixHost.register(ScorixHost.generated(applicationContext) + plugins())
         ScorixHost.attach(this, libraryName)
         // Android 16 with target 36 no longer calls onBackPressed.

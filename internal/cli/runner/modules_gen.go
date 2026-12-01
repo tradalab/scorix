@@ -10,19 +10,23 @@ type builtinModule struct {
 // The built-in modules whose New takes no arguments, by the name scorix.yaml keys them on
 // (the module's Name, so http and log differ from their packages).
 var builtinModules = map[string]builtinModule{
+	"appupdate":    {"github.com/tradalab/scorix/module/appupdate", "appupdate"},
 	"biometric":    {"github.com/tradalab/scorix/module/biometric", "biometric"},
 	"browser":      {"github.com/tradalab/scorix/module/browser", "browser"},
 	"clipboard":    {"github.com/tradalab/scorix/module/clipboard", "clipboard"},
 	"dialog":       {"github.com/tradalab/scorix/module/dialog", "dialog"},
 	"env":          {"github.com/tradalab/scorix/module/env", "env"},
 	"fs":           {"github.com/tradalab/scorix/module/fs", "fs"},
+	"haptics":      {"github.com/tradalab/scorix/module/haptics", "haptics"},
 	"http":         {"github.com/tradalab/scorix/module/httpfetch", "httpfetch"},
 	"geolocation":  {"github.com/tradalab/scorix/module/geolocation", "geolocation"},
+	"link":         {"github.com/tradalab/scorix/module/link", "link"},
 	"log":          {"github.com/tradalab/scorix/module/logfwd", "logfwd"},
 	"notification": {"github.com/tradalab/scorix/module/notification", "notification"},
 	"scanner":      {"github.com/tradalab/scorix/module/scanner", "scanner"},
 	"review":       {"github.com/tradalab/scorix/module/review", "review"},
 	"share":        {"github.com/tradalab/scorix/module/share", "share"},
+	"shortcut":     {"github.com/tradalab/scorix/module/shortcut", "shortcut"},
 	"store":        {"github.com/tradalab/scorix/module/store", "store"},
 	"template":     {"github.com/tradalab/scorix/module/template", "template"},
 	"updater":      {"github.com/tradalab/scorix/module/updater", "updater"},

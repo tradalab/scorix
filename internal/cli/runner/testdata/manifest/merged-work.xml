@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.demo.dev">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="com.example.demo.dev.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+    <uses-permission-sdk-23 android:name="android.permission.CAMERA" />
+    <application>
+        <activity android:name="dev.scorix.ScorixActivity" />
+        <provider android:name="dev.scorix.ShareProvider" android:authorities="com.example.demo.dev.scorix.share" />
+        <provider android:name="androidx.startup.InitializationProvider" android:authorities="com.example.demo.dev.androidx-startup" />
+        <receiver android:name="dev.scorix.app.TodayWidget" />
+        <service android:name="com.vendor.Tracker" />
+    </application>
+</manifest>

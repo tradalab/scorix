@@ -1,0 +1,1 @@
+-keep class dev.scorix.notification.Registrar { <init>(); }

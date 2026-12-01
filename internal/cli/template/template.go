@@ -42,6 +42,7 @@ const (
 	// Rewritten into android/.scorix by every `scorix mobile sync`.
 	MobileGradle   = "static/mobile/gen/scorix.gradle"
 	MobileManifest = "static/mobile/gen/AndroidManifest.xml"
+	MobileSettings = "static/mobile/gen/settings.gradle"
 	// One provider class and one info file per android.widgets entry.
 	MobileWidgets    = "static/mobile/gen/ScorixWidgets.kt"
 	MobileWidgetInfo = "static/mobile/gen/scorix_widget_info.xml"

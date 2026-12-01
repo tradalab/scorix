@@ -1,0 +1,96 @@
+{
+    "modules": {
+        "scorix": {
+            "dependencies": [
+                "androidx.webkit:webkit:1.12.1"
+            ],
+            "permissions": [],
+            "components": [
+                "provider dev.scorix.ShareProvider"
+            ]
+        },
+        "scorix-biometric": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.USE_BIOMETRIC"
+            ],
+            "components": []
+        },
+        "scorix-bluetooth": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.BLUETOOTH",
+                "android.permission.BLUETOOTH_CONNECT"
+            ],
+            "components": []
+        },
+        "scorix-location": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION"
+            ],
+            "components": []
+        },
+        "scorix-notification": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.RECEIVE_BOOT_COMPLETED"
+            ],
+            "components": [
+                "receiver dev.scorix.NotificationAlarm"
+            ]
+        },
+        "scorix-play": {
+            "dependencies": [
+                "com.google.android.play:app-update:2.1.0",
+                "com.google.android.play:review:2.0.2"
+            ],
+            "permissions": [],
+            "components": [
+                "activity com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
+            ]
+        },
+        "scorix-scanner": {
+            "dependencies": [
+                "com.google.zxing:core:3.5.3"
+            ],
+            "permissions": [
+                "android.permission.CAMERA"
+            ],
+            "components": [
+                "activity dev.scorix.ScanActivity"
+            ]
+        },
+        "scorix-widget": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.RECEIVE_BOOT_COMPLETED"
+            ],
+            "components": []
+        },
+        "scorix-work": {
+            "dependencies": [
+                "androidx.work:work-runtime:2.12.0"
+            ],
+            "permissions": [
+                "${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.RECEIVE_BOOT_COMPLETED",
+                "android.permission.WAKE_LOCK"
+            ],
+            "components": [
+                "provider androidx.startup.InitializationProvider",
+                "receiver androidx.profileinstaller.ProfileInstallReceiver",
+                "receiver androidx.work.impl.background.systemalarm.RescheduleReceiver",
+                "receiver androidx.work.impl.diagnostics.DiagnosticsReceiver",
+                "receiver androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver",
+                "service androidx.room.MultiInstanceInvalidationService",
+                "service androidx.work.impl.background.systemjob.SystemJobService",
+                "service androidx.work.impl.foreground.SystemForegroundService"
+            ]
+        }
+    }
+}

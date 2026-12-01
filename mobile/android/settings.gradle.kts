@@ -20,6 +20,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "scorix-android"
-include(":scorix")
+include(":scorix", ":scorix-biometric", ":scorix-bluetooth", ":scorix-location", ":scorix-notification", ":scorix-play", ":scorix-scanner", ":scorix-widget", ":scorix-work")
 // The example app is local-only (gitignored).
 if (file("example").exists()) include(":example")

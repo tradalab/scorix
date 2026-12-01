@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tradalab/scorix/module/appupdate"
 	"github.com/tradalab/scorix/module/biometric"
 	"github.com/tradalab/scorix/module/browser"
 	"github.com/tradalab/scorix/module/clipboard"
@@ -26,12 +27,15 @@ import (
 	"github.com/tradalab/scorix/module/env"
 	"github.com/tradalab/scorix/module/fs"
 	"github.com/tradalab/scorix/module/geolocation"
+	"github.com/tradalab/scorix/module/haptics"
 	"github.com/tradalab/scorix/module/httpfetch"
+	"github.com/tradalab/scorix/module/link"
 	"github.com/tradalab/scorix/module/logfwd"
 	"github.com/tradalab/scorix/module/notification"
 	"github.com/tradalab/scorix/module/review"
 	"github.com/tradalab/scorix/module/scanner"
 	"github.com/tradalab/scorix/module/share"
+	"github.com/tradalab/scorix/module/shortcut"
 	"github.com/tradalab/scorix/module/sqlx"
 	"github.com/tradalab/scorix/module/store"
 	"github.com/tradalab/scorix/module/systemtray"
@@ -46,6 +50,9 @@ var Modules = []struct {
 	Type      reflect.Type
 	Events    []Event
 }{
+	{"appupdate", "appupdate", reflect.TypeFor[*appupdate.Module](), []Event{
+		{"downloaded", reflect.TypeFor[appupdate.Downloaded]()},
+	}},
 	{"biometric", "biometric", reflect.TypeFor[*biometric.Module](), nil},
 	{"browser", "browser", reflect.TypeFor[*browser.BrowserModule](), nil},
 	{"clipboard", "clipboard", reflect.TypeFor[*clipboard.ClipboardModule](), nil},
@@ -53,7 +60,11 @@ var Modules = []struct {
 	{"env", "env", reflect.TypeFor[*env.EnvModule](), nil},
 	{"fs", "fs", reflect.TypeFor[*fs.FSModule](), nil},
 	{"geolocation", "geolocation", reflect.TypeFor[*geolocation.Module](), nil},
+	{"haptics", "haptics", reflect.TypeFor[*haptics.Module](), nil},
 	{"httpfetch", "http", reflect.TypeFor[*httpfetch.HTTPModule](), nil},
+	{"link", "link", reflect.TypeFor[*link.Module](), []Event{
+		{"opened", reflect.TypeFor[link.Opened]()},
+	}},
 	{"logfwd", "log", reflect.TypeFor[*logfwd.LogModule](), nil},
 	{"notification", "notification", reflect.TypeFor[*notification.NotificationModule](), []Event{
 		{"activated", reflect.TypeFor[notification.Activation]()},
@@ -61,6 +72,9 @@ var Modules = []struct {
 	{"scanner", "scanner", reflect.TypeFor[*scanner.Module](), nil},
 	{"review", "review", reflect.TypeFor[*review.Module](), nil},
 	{"share", "share", reflect.TypeFor[*share.Module](), nil},
+	{"shortcut", "shortcut", reflect.TypeFor[*shortcut.Module](), []Event{
+		{"opened", reflect.TypeFor[shortcut.Launch]()},
+	}},
 	{"sqlx", "sqlx", reflect.TypeFor[*sqlx.Module](), nil},
 	{"store", "store", reflect.TypeFor[*store.StoreModule](), nil},
 	{"systemtray", "systemtray", reflect.TypeFor[*systemtray.SystemTrayModule](), nil},

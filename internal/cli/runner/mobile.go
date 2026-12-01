@@ -62,16 +62,18 @@ type MobileOptions struct {
 	DevURL       string
 	Docker       bool
 	Simulator    bool
+	Report       string
 	JSONOut      io.Writer
 }
 
 type MobileResult struct {
-	Platform  string   `json:"platform"`
-	Project   string   `json:"project,omitempty"`
-	Libraries []string `json:"libraries,omitempty"`
-	Output    string   `json:"output,omitempty"`
-	Signed    *bool    `json:"signed,omitempty"`
-	AppID     string   `json:"appId,omitempty"`
+	Platform  string          `json:"platform"`
+	Project   string          `json:"project,omitempty"`
+	Libraries []string        `json:"libraries,omitempty"`
+	Output    string          `json:"output,omitempty"`
+	Signed    *bool           `json:"signed,omitempty"`
+	AppID     string          `json:"appId,omitempty"`
+	Manifest  *ManifestReport `json:"manifest,omitempty"`
 }
 
 func MobileInit(ctx context.Context, opt MobileOptions) error {
@@ -149,6 +151,9 @@ func mobileInit(ctx context.Context, opt MobileOptions, res *MobileResult) error
 	if err := writeTemplateFS("static/mobile/android", dir, data); err != nil {
 		return err
 	}
+	if err := writeAndroidSettings(dir, nil); err != nil {
+		return err
+	}
 	gradle, err := exec.LookPath("gradle")
 	if err != nil {
 		fmt.Println("warning: gradle not found - no wrapper written; install Gradle and run `gradle wrapper` in android/, or build with Android Studio")
@@ -208,11 +213,31 @@ func mobileSync(ctx context.Context, opt MobileOptions, res *MobileResult) (*Bui
 	if err := copySourceTree(host, hostDst); err != nil {
 		return nil, err
 	}
+	mods, err := appModules(bc.Root, bc.cfg)
+	if err != nil {
+		return nil, err
+	}
+	modules := androidModulesFor(mods, bc.cfg)
+	if w := androidWidgetWarning(mods, bc.cfg); w != "" {
+		fmt.Println(w)
+	}
+	if err := copyAndroidModules(filepath.Dir(host), dir, modules); err != nil {
+		return nil, err
+	}
+	if err := writeAndroidSettings(dir, modules); err != nil {
+		return nil, err
+	}
+	if err := copyInventory(filepath.Dir(host), dir); err != nil {
+		return nil, err
+	}
+	if w := androidSettingsWarning(dir, modules); w != "" {
+		fmt.Println(w)
+	}
 
 	if err := writeAndroidVersion(dir, bc.Version); err != nil {
 		return nil, err
 	}
-	if err := writeAndroidGradle(dir, bc); err != nil {
+	if err := writeAndroidGradle(dir, bc, modules); err != nil {
 		return nil, err
 	}
 	if err := writeAndroidManifest(dir, bc); err != nil {
@@ -288,6 +313,13 @@ func mobileBuild(ctx context.Context, opt MobileOptions, res *MobileResult) erro
 	}
 	dir := res.Project
 	out, err := gradleAssemble(ctx, dir, opt)
+	if err != nil {
+		return err
+	}
+	res.Manifest, err = androidManifestReport(dir, bc, opt.Release)
+	if werr := writeManifestReport(opt.Report, res.Manifest); werr != nil {
+		return werr
+	}
 	if err != nil {
 		return err
 	}
@@ -631,6 +663,18 @@ type AndroidConfig struct {
 	Widgets []AndroidWidget `yaml:"widgets"`
 	// MediaPlaybackRequiresUserGesture false lets a page play audio and video without a tap first.
 	MediaPlaybackRequiresUserGesture *bool `yaml:"media_playback_requires_user_gesture"`
+	// BackgroundRefresh true redraws widgets and re-arms notification alarms about daily, just after
+	// midnight, from what the app stored, without starting Go or the page.
+	BackgroundRefresh bool `yaml:"background_refresh"`
+	// Shortcuts are the static launcher shortcuts, shown on a long press of the app icon.
+	Shortcuts []AndroidShortcut `yaml:"shortcuts"`
+	// DeepLinks are the http and https links that open the app, verified as App Links unless turned off.
+	DeepLinks []AndroidDeepLink `yaml:"deep_links"`
+	// Permissions the app needs beyond its scorix modules' own, such as INTERNET; a bare name
+	// gets the android.permission. prefix. Sync declares them, and the build report accepts them.
+	Permissions []string `yaml:"permissions"`
+	// ManifestCheck is warn (unset), error or off: what a build does on a permission no source declares.
+	ManifestCheck string `yaml:"manifest_check"`
 }
 
 type AndroidWidget struct {
@@ -898,7 +942,7 @@ func debugIDSuffix(cfg *ProjectConfig) string {
 	return ".dev"
 }
 
-func writeAndroidGradle(dir string, bc *BuildContext) error {
+func writeAndroidGradle(dir string, bc *BuildContext, modules []string) error {
 	appID, err := androidAppID(bc.Identifier)
 	if err != nil {
 		return err
@@ -921,6 +965,7 @@ func writeAndroidGradle(dir string, bc *BuildContext) error {
 		"Version":     groovyString(bc.Version),
 		"VersionCode": androidVersionCode(bc.Version),
 		"DebugSuffix": groovyString(debugIDSuffix(bc.cfg)),
+		"Modules":     modules,
 	})
 	if err != nil {
 		return err
@@ -984,12 +1029,26 @@ func writeAndroidManifest(dir string, bc *BuildContext) error {
 		}
 	}
 	data := map[string]any{"Schemes": meta.App.Protocols}
-	if len(meta.App.Protocols) > 0 {
+	links, err := androidDeepLinks(bc.cfg)
+	if err != nil {
+		return err
+	}
+	shortcuts, err := androidShortcuts(bc.cfg)
+	if err != nil {
+		return err
+	}
+	data["DeepLinks"], data["Shortcuts"] = links, len(shortcuts) > 0
+	if len(meta.App.Protocols) > 0 || len(links) > 0 || len(shortcuts) > 0 {
 		tag, name, err := launcherComponent(filepath.Join(dir, "app", "src", "main", "AndroidManifest.xml"))
 		if err != nil {
 			return err
 		}
 		data["Tag"], data["Launcher"] = tag, name
+		if err := writeAndroidShortcuts(dir, meta.App.Identifier, debugIDSuffix(bc.cfg), name, shortcuts); err != nil {
+			return err
+		}
+	} else if err := writeAndroidShortcuts(dir, "", "", "", nil); err != nil {
+		return err
 	}
 	mods, err := appModules(bc.Root, bc.cfg)
 	if err != nil {
@@ -1011,14 +1070,30 @@ func writeAndroidManifest(dir string, bc *BuildContext) error {
 	if err := writeAndroidWidgets(dir, widgets); err != nil {
 		return err
 	}
-	data["Notifications"], data["Widgets"] = mods["notification"], widgets
+	data["Widgets"] = widgets
+	if data["Permissions"], err = androidPermissions(bc.cfg); err != nil {
+		return err
+	}
+	if _, err := androidManifestCheck(bc.cfg); err != nil {
+		return err
+	}
+	if bc.cfg != nil && bc.cfg.Android != nil && bc.cfg.Android.BackgroundRefresh {
+		if !mods["notification"] && !mods["widget"] {
+			return UsageError(fmt.Errorf("android.background_refresh redraws widgets and re-arms notifications, but neither the widget nor the notification module is on"))
+		}
+		data["BackgroundRefresh"] = true
+	}
 	if bc.cfg != nil && bc.cfg.Android != nil && bc.cfg.Android.MediaPlaybackRequiresUserGesture != nil && !*bc.cfg.Android.MediaPlaybackRequiresUserGesture {
 		data["MediaAutoplay"] = true
 	}
 	if err := tpl.Execute(&out, data); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, ".scorix", "AndroidManifest.xml"), []byte(out.String()), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, ".scorix", "AndroidManifest.xml"), []byte(out.String()), 0o644); err != nil {
+		return err
+	}
+	printAssetLinksHint(meta.App.Identifier, links)
+	return nil
 }
 
 func groovyString(s string) string {

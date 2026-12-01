@@ -1,0 +1,1 @@
+-keep class dev.scorix.scanner.Registrar { <init>(); }

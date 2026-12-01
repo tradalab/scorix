@@ -71,7 +71,7 @@ func TestAndroidGradleIsGenerated(t *testing.T) {
 			t.Fatal(err)
 		}
 		bc := &BuildContext{Identifier: "com.example.demo", ProductName: `It's \ $demo`, Version: "2.3.4", cfg: c.cfg}
-		if err := writeAndroidGradle(dir, bc); err != nil {
+		if err := writeAndroidGradle(dir, bc, nil); err != nil {
 			t.Fatal(err)
 		}
 		b, err := os.ReadFile(filepath.Join(dir, ".scorix", "scorix.gradle"))
@@ -132,20 +132,21 @@ func TestAndroidManifestFollowsScorixYaml(t *testing.T) {
 		want, wantNot     []string
 	}{
 		{"app:\n  name: demo\n  protocols: [demo, demo-auth]\nmodules:\n  notification:\n    enabled: true\n", "",
-			[]string{"POST_NOTIFICATIONS", `<activity android:name="dev.scorix.ScorixActivity">`, `<data android:scheme="demo" />`, `<data android:scheme="demo-auth" />`}, nil},
+			[]string{`<activity android:name="dev.scorix.ScorixActivity">`, `<data android:scheme="demo" />`, `<data android:scheme="demo-auth" />`}, []string{"uses-permission"}},
 		{"app:\n  name: demo\n  protocols: [demo]\n", aliasManifest,
 			[]string{`<activity-alias android:name="dev.scorix.ScorixActivity">`, "</activity-alias>"}, []string{"<activity "}},
 		{"app:\n  name: demo\n", "", nil, []string{"POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "<application>"}},
 		{"app:\n  name: demo\nmodules:\n  notification:\n    enabled: true\n", "",
-			[]string{"RECEIVE_BOOT_COMPLETED", `<receiver android:name="dev.scorix.NotificationAlarm"`, "<application>"}, []string{"ScorixWidget", "<activity"}},
+			nil, []string{"uses-permission", "NotificationAlarm", "<application>"}},
+		{"app:\n  name: demo\nandroid:\n  permissions: [INTERNET, com.example.demo.C2D, INTERNET]\n", "",
+			[]string{`<uses-permission android:name="android.permission.INTERNET" />`, `<uses-permission android:name="com.example.demo.C2D" />`}, []string{"<application>"}},
 		{"app:\n  name: demo\nmodules:\n  widget:\n    enabled: true\nandroid:\n  widgets:\n    - { id: today, label: Hôm nay & mai }\n    - { id: month_grid, label: Tháng, layout: grid }\n", "",
 			[]string{
-				"RECEIVE_BOOT_COMPLETED",
 				`<receiver android:name="dev.scorix.app.TodayWidget" android:label="Hôm nay &amp; mai"`,
 				`<receiver android:name="dev.scorix.app.MonthGridWidget"`,
 				"@xml/scorix_widget_month_grid",
 				`android:name="dev.scorix.widget.layout" android:value="grid"`,
-			}, []string{"POST_NOTIFICATIONS", "NotificationAlarm"}},
+			}, []string{"uses-permission", "NotificationAlarm"}},
 	} {
 		got, err := androidManifestOf(t, c.yaml, c.appManifest)
 		if err != nil {

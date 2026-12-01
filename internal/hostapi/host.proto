@@ -149,6 +149,93 @@ message ReviewOutcome {
   string shown = 1;
 }
 
+// Play's in-app update. Every method rejects unavailable when the app is not installed from Play.
+// @native
+service AppUpdate {
+  rpc Check(Empty) returns (AppUpdateInfo);
+  // Rejects unavailable when Play does not allow that mode for the update now.
+  rpc Start(AppUpdateStart) returns (AppUpdateResult);
+  // Installs a downloaded flexible update; the app restarts.
+  rpc Complete(Empty) returns (Empty);
+}
+
+message AppUpdateInfo {
+  // available, none, in_progress or unknown.
+  string availability = 1;
+  int64 version_code = 2;
+  // Days since Play first saw the update on this device; -1 when unknown.
+  int32 staleness_days = 3;
+  // 0 to 5, as set at publish time.
+  int32 priority = 4;
+  bool flexible = 5;
+  bool immediate = 6;
+  // pending, downloading, downloaded, installing, installed, failed, canceled or unknown.
+  string install_status = 7;
+}
+
+message AppUpdateStart {
+  // flexible or immediate.
+  string mode = 1;
+}
+
+message AppUpdateResult {
+  // False when the user declined Play's dialog.
+  bool accepted = 1;
+}
+
+// Touch feedback through the page's view, without the VIBRATE permission.
+// @native
+service Haptics {
+  // Does nothing when the user turned touch feedback off; rejects invalid_request for an unknown style.
+  rpc Perform(HapticStyle) returns (Empty);
+}
+
+message HapticStyle {
+  // impact, notification or selection.
+  string kind = 1;
+  // impact: light, medium, heavy, rigid or soft; notification: success, warning or error.
+  string style = 2;
+}
+
+// Dynamic launcher shortcuts, from Android 7.1.
+// @native
+service Shortcut {
+  // Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit.
+  rpc Set(ShortcutList) returns (Empty);
+  rpc List(Empty) returns (ShortcutList);
+  rpc Remove(ShortcutIds) returns (Empty);
+  // The shortcut the app was last opened from, empty when none.
+  rpc Launch(Empty) returns (ShortcutItem);
+}
+
+message ShortcutList {
+  repeated ShortcutItem items = 1;
+}
+
+message ShortcutItem {
+  string id = 1;
+  string label = 2;
+  // A drawable bundled in the app, by name; empty uses the app icon.
+  string icon = 3;
+  // What the app opens on when the shortcut is tapped.
+  string route = 4;
+}
+
+message ShortcutIds {
+  repeated string ids = 1;
+}
+
+// Links that open the app: android.deep_links and app.protocols.
+// @native
+service Link {
+  // The link the app was last opened with, empty when none.
+  rpc Launch(Empty) returns (LinkUrl);
+}
+
+message LinkUrl {
+  string url = 1;
+}
+
 // @native
 service Share {
   rpc Share(ShareContent) returns (Empty);
