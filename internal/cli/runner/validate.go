@@ -82,6 +82,13 @@ func validateProject(opt ValidateOptions, res *ValidateResult) error {
 		}
 	}
 
+	if c := cfg.Package.apt(); c != nil {
+		if _, err := readAptPublicKey(root, c); err != nil {
+			add("error", "manifest", "scorix.yaml", err.Error(),
+				"the .deb ships this key and every installed copy trusts only it: generate it once with gpg and commit the armored public half")
+		}
+	}
+
 	protoRel := cfg.Proto
 	if protoRel == "" {
 		protoRel = DefaultProtoPath

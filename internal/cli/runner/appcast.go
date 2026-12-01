@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 // UpdateConfig is the optional `package.update` block driving `scorix appcast`:
@@ -28,6 +30,12 @@ type UpdateConfig struct {
 	Checksums  bool   `yaml:"checksums"`    // emit SHA256SUMS
 	Elevate    bool   `yaml:"elevate"`      // with_elevated_task for windows entries
 	Notes      string `yaml:"notes"`        // optional release notes
+	// Each env names another Ed25519 private key; its signature goes in `signatures`, so copies
+	// that trust only the new key during a rotation can still verify.
+	SignKeyEnvs        []string `yaml:"sign_key_envs"`
+	MinimumVersion     string   `yaml:"minimum_version"`      // copies below it treat the update as critical
+	Critical           bool     `yaml:"critical"`             // offered to everyone at once, past rollout and skip
+	PhasedRolloutHours int      `yaml:"phased_rollout_hours"` // background checks reach every copy over this many hours
 }
 
 // Mirrors module/updater StaticAppcast/PlatformArtifact.
@@ -36,12 +44,18 @@ type staticAppcast struct {
 	PubDate   string                      `json:"pub_date,omitempty"`
 	Notes     string                      `json:"notes,omitempty"`
 	Platforms map[string]platformArtifact `json:"platforms"`
+
+	MinimumVersion     string `json:"minimum_version,omitempty"`
+	Critical           bool   `json:"critical,omitempty"`
+	PhasedRolloutHours int    `json:"phased_rollout_hours,omitempty"`
 }
 
 type platformArtifact struct {
 	URLs             []string `json:"urls"`
 	SignatureBase64  string   `json:"signature,omitempty"`
 	WithElevatedTask bool     `json:"with_elevated_task,omitempty"`
+	Format           string   `json:"format,omitempty"`
+	Signatures       []string `json:"signatures,omitempty"`
 }
 
 type AppcastOptions struct {
@@ -100,7 +114,7 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 		return err
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("no installer artifacts (.msi/.dmg/.AppImage) found in %s - run `scorix package` first", artDir)
+		return fmt.Errorf("no installer artifacts (.msi/-setup.exe/.dmg/.AppImage/.deb) found in %s - run `scorix package` first", artDir)
 	}
 
 	notes, err := releaseNotes(root, upd, version)
@@ -121,12 +135,30 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 		return err
 	}
 	res.Signed = priv != nil
+	var extra []ed25519.PrivateKey
+	for _, env := range upd.SignKeyEnvs {
+		k, err := loadUpdatePrivateKey(env)
+		if err != nil {
+			return err
+		}
+		if k == nil {
+			return fmt.Errorf("package.update.sign_key_envs names %s, which is empty: a rotation signed by one key leaves the other side unable to update", env)
+		}
+		extra = append(extra, k)
+	}
+	if priv == nil && len(extra) > 0 {
+		return fmt.Errorf("package.update.sign_key_envs is set but the main key (sign_key_env) is not")
+	}
+	if upd.MinimumVersion != "" && !semver.IsValid("v"+strings.TrimPrefix(strings.TrimSpace(upd.MinimumVersion), "v")) {
+		return fmt.Errorf("package.update.minimum_version %q is not a version", upd.MinimumVersion)
+	}
 	if priv == nil {
 		fmt.Println("note: no signing key (package.update.sign_key_env unset/empty) - appcast entries will be UNSIGNED")
 	}
 
 	var sums []string
 	platforms := map[string]platformArtifact{}
+	defaultOf := map[string]int{}
 
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -137,11 +169,13 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 
 		sum := sha256.Sum256(data)
 		sums = append(sums, fmt.Sprintf("%s  %s", hex.EncodeToString(sum[:]), base))
-		if slices.Contains(checksumOnlyExts, strings.ToLower(filepath.Ext(base))) {
-			continue
-		}
+		format := installerFormat(base)
 
 		var sigB64 string
+		var extraSigs []string
+		for _, k := range extra {
+			extraSigs = append(extraSigs, base64.StdEncoding.EncodeToString(ed25519.Sign(k, data)))
+		}
 		if priv != nil {
 			sigB64 = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, data))
 			if err := os.WriteFile(f+".sig", []byte(sigB64), 0o644); err != nil {
@@ -156,13 +190,22 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 			continue
 		}
 		for _, k := range keys {
-			if _, dup := platforms[k]; dup {
-				fmt.Printf("warning: two artifacts map to platform %q - overwriting with %s (remove stale artifacts so the appcast points at one build)\n", k, base)
-			}
-			platforms[k] = platformArtifact{
+			entry := platformArtifact{
 				URLs:             joinAll(baseURLs, base),
 				SignatureBase64:  sigB64,
 				WithElevatedTask: upd.Elevate && strings.HasPrefix(k, "windows-"),
+				Format:           format,
+				Signatures:       extraSigs,
+			}
+			fk := k + "." + format
+			if _, dup := platforms[fk]; dup {
+				fmt.Printf("warning: two %s artifacts map to platform %q - overwriting with %s (remove stale artifacts so the appcast points at one build)\n", format, k, base)
+			}
+			platforms[fk] = entry
+			rank := defaultRank(k, format)
+			if prev, ok := defaultOf[k]; rank >= 0 && (!ok || rank < prev) {
+				defaultOf[k] = rank
+				platforms[k] = entry
 			}
 		}
 	}
@@ -182,6 +225,10 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 			PubDate:   time.Now().UTC().Format(time.RFC3339),
 			Notes:     notes,
 			Platforms: platforms,
+
+			MinimumVersion:     upd.MinimumVersion,
+			Critical:           upd.Critical,
+			PhasedRolloutHours: upd.PhasedRolloutHours,
 		}
 		data, err := json.MarshalIndent(ac, "", "  ")
 		if err != nil {
@@ -226,12 +273,35 @@ func loadUpdatePrivateKey(env string) (ed25519.PrivateKey, error) {
 	return ed25519.PrivateKey(raw), nil
 }
 
-// Each must also map to a platform in platformKeysForArtifact: one that does not drops
-// out of the appcast with only a warning.
-var installerExts = []string{".msi", ".dmg", ".appimage"}
+var installerExts = []string{".msi", ".exe", ".dmg", ".appimage", ".deb"}
 
-// Updated by the package manager, not the updater.
-var checksumOnlyExts = []string{".deb"}
+var defaultFormats = map[string][]string{
+	"windows": {"msi", "nsis"},
+	"darwin":  {"dmg"},
+	"linux":   {"appimage"},
+}
+
+func installerFormat(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasSuffix(lower, ".msi"):
+		return "msi"
+	case strings.HasSuffix(lower, "-setup.exe"):
+		return "nsis"
+	case strings.HasSuffix(lower, ".dmg"):
+		return "dmg"
+	case strings.HasSuffix(lower, ".appimage"):
+		return "appimage"
+	case strings.HasSuffix(lower, ".deb"):
+		return "deb"
+	}
+	return ""
+}
+
+func defaultRank(key, format string) int {
+	goos, _, _ := strings.Cut(key, "-")
+	return slices.Index(defaultFormats[goos], format)
+}
 
 func listInstallers(dir string) ([]string, error) {
 	var out []string
@@ -242,7 +312,7 @@ func listInstallers(dir string) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if ext := strings.ToLower(filepath.Ext(d.Name())); slices.Contains(installerExts, ext) || slices.Contains(checksumOnlyExts, ext) {
+		if ext := strings.ToLower(filepath.Ext(d.Name())); slices.Contains(installerExts, ext) && installerFormat(d.Name()) != "" {
 			out = append(out, p)
 		}
 		return nil
@@ -259,12 +329,12 @@ func listInstallers(dir string) ([]string, error) {
 func platformKeysForArtifact(name string) []string {
 	lower := strings.ToLower(name)
 	var goos string
-	switch {
-	case strings.HasSuffix(lower, ".msi"):
+	switch installerFormat(lower) {
+	case "msi", "nsis":
 		goos = "windows"
-	case strings.HasSuffix(lower, ".dmg"):
+	case "dmg":
 		goos = "darwin"
-	case strings.HasSuffix(lower, ".appimage"):
+	case "appimage", "deb":
 		goos = "linux"
 	default:
 		return nil

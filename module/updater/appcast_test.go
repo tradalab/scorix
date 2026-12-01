@@ -2,6 +2,8 @@ package updater
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -138,7 +140,14 @@ func TestAppcastCarriesEveryHost(t *testing.T) {
 	}
 }
 
-func TestDownloadAnyFallsThrough(t *testing.T) {
+func signedFor(t *testing.T, m *UpdaterModule, payload []byte, urls ...string) *Result {
+	t.Helper()
+	pub, priv := genKey(t)
+	m.cfg.PublicKeyBase64 = pub
+	return &Result{NewVersion: "v2.0.0", ArtifactURLs: urls, SigBase64: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, payload))}
+}
+
+func TestDownloadFallsThroughToTheNextHost(t *testing.T) {
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
@@ -150,8 +159,9 @@ func TestDownloadAnyFallsThrough(t *testing.T) {
 
 	m := New()
 	m.dataDir = t.TempDir()
+	res := signedFor(t, m, []byte("installer bytes"), dead.URL+"/a.msi", live.URL+"/a.msi")
 
-	path, err := m.downloadAny(context.Background(), []string{dead.URL + "/a.msi", live.URL + "/a.msi"})
+	path, err := m.stage(context.Background(), res)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +170,7 @@ func TestDownloadAnyFallsThrough(t *testing.T) {
 	}
 }
 
-func TestDownloadAnyReportsEveryHost(t *testing.T) {
+func TestDownloadReportsEveryHost(t *testing.T) {
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
@@ -168,22 +178,23 @@ func TestDownloadAnyReportsEveryHost(t *testing.T) {
 
 	m := New()
 	m.dataDir = t.TempDir()
+	res := signedFor(t, m, []byte("x"), dead.URL+"/a.msi", dead.URL+"/b.msi")
 
-	_, err := m.downloadAny(context.Background(), []string{dead.URL + "/a.msi", dead.URL + "/b.msi"})
+	_, err := m.stage(context.Background(), res)
 	if err == nil {
 		t.Fatal("every host failed but the download reported success")
 	}
-	for _, want := range []string{"/a.msi", "/b.msi"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %s", err, want)
+	for _, u := range res.ArtifactURLs {
+		if !strings.Contains(err.Error(), u) {
+			t.Errorf("error does not name %s: %v", u, err)
 		}
 	}
 }
 
-func TestDownloadAnyRefusesEmptyList(t *testing.T) {
+func TestDownloadRefusesEmptyList(t *testing.T) {
 	m := New()
 	m.dataDir = t.TempDir()
-	if _, err := m.downloadAny(context.Background(), nil); err == nil {
+	if _, err := m.stage(context.Background(), &Result{NewVersion: "v2.0.0"}); err == nil {
 		t.Fatal("an empty url list was accepted")
 	}
 }

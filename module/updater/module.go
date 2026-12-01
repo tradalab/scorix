@@ -32,8 +32,13 @@ type Config struct {
 	Endpoints       []string `json:"endpoints"`   // appcast manifest URLs, tried in order; none is primary, the first that answers wins
 	PublicKeyBase64 string   `json:"public_key_base_64"`
 	PlatformKey     string   `json:"platform_key"` // Leave empty for auto `{os}-{arch}`
-	ForceElevate    bool     `json:"force_elevate"`
-	CurrentVersion  string   `json:"current_version"`
+	Format          string   `json:"format"`       // msi | nsis | dmg | appimage | deb; empty detects how this copy was installed
+	// Accepted besides public_key_base_64, so a release signed with a new key installs on copies
+	// that shipped before the rotation.
+	PublicKeysBase64 []string            `json:"public_keys_base_64"`
+	Channels         map[string][]string `json:"channels"` // name -> endpoints; endpoints is the default channel
+	ForceElevate     bool                `json:"force_elevate"`
+	CurrentVersion   string              `json:"current_version"`
 }
 
 type UpdateProvider interface {
@@ -50,8 +55,14 @@ type Result struct {
 	LocalPath    string   `json:"local_path"`
 	// Install says how this copy updates: self (FullUpdate installs it), apt (the package manager does,
 	// with UpdateCommand) or manual (the user downloads the new version).
-	Install       string `json:"install"`
-	UpdateCommand string `json:"update_command"`
+	Install       string   `json:"install"`
+	UpdateCommand string   `json:"update_command"`
+	Format        string   `json:"format"`
+	Critical      bool     `json:"critical"`
+	PubDate       string   `json:"pub_date"`
+	Channel       string   `json:"channel"`
+	Signatures    []string `json:"-"`
+	phasedHours   int
 }
 
 var (
@@ -70,6 +81,8 @@ type UpdaterModule struct {
 	cfg      Config
 	provider UpdateProvider
 	dataDir  string // holds the anti-rollback floor file; empty -> fallback under os.UserConfigDir()
+	ipc      *module.ModuleIPC
+	flow     flowState
 }
 
 func New() *UpdaterModule {
@@ -109,44 +122,47 @@ func (m *UpdaterModule) OnLoad(ctx *module.Context) error {
 		m.provider = NewGitHubProvider(m.cfg.GitHubRepo)
 		logger.Info(fmt.Sprintf("[updater] using GitHub provider: repo=%s, platform=%s", m.cfg.GitHubRepo, m.cfg.PlatformKey))
 	} else {
-		var provs []UpdateProvider
-		var labels []string
-		for _, u := range m.cfg.Endpoints {
-			if u = strings.TrimSpace(u); u == "" {
-				continue
-			}
-			provs = append(provs, NewAppcastProvider(u))
-			labels = append(labels, u)
-		}
-		switch len(provs) {
-		case 0:
-			m.provider = NewAppcastProvider("") // reports the missing-endpoint error on use
-		case 1:
-			m.provider = provs[0]
-		default:
-			m.provider = newChainProvider(provs, labels)
-		}
-		logger.Info(fmt.Sprintf("[updater] using Appcast provider: %d endpoint(s), platform=%s", len(provs), m.cfg.PlatformKey))
+		m.provider = appcastChain(m.cfg.Endpoints)
+		logger.Info(fmt.Sprintf("[updater] using Appcast provider: %d endpoint(s), platform=%s", len(m.cfg.Endpoints), m.cfg.PlatformKey))
 	}
 
+	m.ipc = ctx.IPC
 	module.Expose(m, "CheckForUpdate", ctx.IPC)
+	module.Expose(m, "CheckNow", ctx.IPC)
 	module.Expose(m, "FullUpdate", ctx.IPC)
+	module.Expose(m, "DownloadUpdate", ctx.IPC)
+	module.Expose(m, "InstallUpdate", ctx.IPC)
+	module.Expose(m, "InstallOnQuit", ctx.IPC)
+	module.Expose(m, "Cancel", ctx.IPC)
+	module.Expose(m, "SkipVersion", ctx.IPC)
+	module.Expose(m, "SetChannel", ctx.IPC)
+	module.Expose(m, "Channel", ctx.IPC)
 
 	return nil
 }
 
 func defaultClient() *http.Client {
 	return &http.Client{
-		Timeout: 30 * time.Second,
-		// Every redirect hop must stay secure: cross-host https is fine (CDN), but a
-		// downgrade to plain http on a remote host (MITM) is refused.
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
-			}
-			return checkSecureURL(req.URL.String())
-		},
+		Timeout:       30 * time.Second,
+		CheckRedirect: secureRedirect,
 	}
+}
+
+// No overall timeout: one covers reading the body, so an installer that takes longer than it
+// to arrive could never be downloaded. A stalled transfer is caught by the caller instead.
+func downloadClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{Transport: t, CheckRedirect: secureRedirect}
+}
+
+// Every redirect hop must stay secure: cross-host https is fine (CDN), but a
+// downgrade to plain http on a remote host (MITM) is refused.
+func secureRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	return checkSecureURL(req.URL.String())
 }
 
 // Rejects non-https update URLs (loopback http allowed for local testing) to block MITM/downgrade.
@@ -370,17 +386,18 @@ func RunInstaller(ctx context.Context, path string, elevate bool) error {
 	case "windows":
 		return runInstallerWindows(ctx, path, elevate)
 	case "darwin":
-		return runInstallerDarwin(ctx, path)
+		return runInstallerDarwin(ctx, path, true)
 	case "linux":
-		return runInstallerLinux(ctx, path)
+		return runInstallerLinux(ctx, path, true)
 	default:
 		return fmt.Errorf("auto-install not supported on %s", runtime.GOOS)
 	}
 }
 
 func runInstallerWindows(ctx context.Context, path string, elevate bool) error {
+	exe, args := installerCommand(path)
 	if !elevate {
-		cmd := exec.CommandContext(ctx, "msiexec.exe", msiexecArgs(path)...)
+		cmd := exec.CommandContext(ctx, exe, args...)
 		cmd.Dir = filepath.Dir(path)
 		return msiInstallResult(cmd.Run())
 	}
@@ -388,8 +405,8 @@ func runInstallerWindows(ctx context.Context, path string, elevate bool) error {
 	if strings.ContainsAny(path, "'\"`\r\n") {
 		return fmt.Errorf("refusing to elevate-install: unsafe characters in installer path %q", path)
 	}
-	return runElevatedInstall(ctx, filepath.Dir(path),
-		elevatedScript("msiexec.exe", strings.Join(msiexecArgs(`"`+path+`"`), " "), "RunAs"))
+	exe, args = installerCommand(`"` + path + `"`)
+	return runElevatedInstall(ctx, filepath.Dir(path), elevatedScript(strings.Trim(exe, `"`), strings.Join(args, " "), "RunAs"))
 }
 
 func runElevatedInstall(ctx context.Context, dir, script string) error {
@@ -447,7 +464,7 @@ func msiExitMeaning(code int) string {
 	return ""
 }
 
-func runInstallerDarwin(ctx context.Context, dmgPath string) error {
+func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool) error {
 	appPath, err := currentMacAppBundle()
 	if err != nil {
 		return err
@@ -484,13 +501,16 @@ func runInstallerDarwin(ctx context.Context, dmgPath string) error {
 	_ = os.RemoveAll(backup)
 
 	hdiutilDetach(mount) // explicit: os.Exit below skips the deferred detach
+	if !relaunch {
+		return nil
+	}
 	relaunchAfterExit("open", appPath)
 	logger.Info("[updater] update installed; relaunching")
 	os.Exit(0)
 	return nil
 }
 
-func runInstallerLinux(ctx context.Context, newPath string) error {
+func runInstallerLinux(ctx context.Context, newPath string, relaunch bool) error {
 	_ = ctx
 	target := currentLinuxAppImage()
 	if target == "" {
@@ -498,6 +518,9 @@ func runInstallerLinux(ctx context.Context, newPath string) error {
 	}
 	if err := swapAppImage(newPath, target); err != nil {
 		return err
+	}
+	if !relaunch {
+		return nil
 	}
 
 	relaunchAfterExit(target)
@@ -615,8 +638,13 @@ func startAfterExit(pid int, args ...string) (*exec.Cmd, error) {
 	return cmd, cmd.Start()
 }
 
-// JS: scorix.invoke("mod:updater:CheckForUpdate", null)
+// JS: scorix.invoke("mod:updater:CheckForUpdate", null) - the background check: a version the
+// user skipped, or one this copy is not yet in the phased rollout for, reads as no update.
 func (m *UpdaterModule) CheckForUpdate(ctx context.Context) (*Result, error) {
+	return m.check(ctx, false)
+}
+
+func (m *UpdaterModule) checkProvider(ctx context.Context) (*Result, error) {
 	if m.provider == nil {
 		return nil, fmt.Errorf("update provider not initialized")
 	}
@@ -629,7 +657,7 @@ func (m *UpdaterModule) CheckForUpdate(ctx context.Context) (*Result, error) {
 	if !semver.IsValid(ensureV(floor)) {
 		return nil, fmt.Errorf("updater: version %q is not a semver, so no update can ever compare newer: set app.version", floor)
 	}
-	res, err := m.provider.CheckForUpdate(ctx, floor, m.cfg.PlatformKey)
+	res, err := m.lookup(ctx, floor)
 	if errors.Is(err, ErrPlatformNotInAppcast) && res != nil {
 		if kind, cmd := detectInstall(installEnvNow()); kind == InstallApt && isNewer(res.NewVersion, floor) {
 			return &Result{HasUpdate: true, NewVersion: res.NewVersion, Notes: res.Notes, Install: kind, UpdateCommand: cmd}, nil
@@ -654,49 +682,29 @@ func (m *UpdaterModule) CheckForUpdate(ctx context.Context) (*Result, error) {
 
 // JS: scorix.invoke("mod:updater:FullUpdate", null)
 func (m *UpdaterModule) FullUpdate(ctx context.Context) (*Result, error) {
-	res, err := m.CheckForUpdate(ctx)
+	res, err := m.check(ctx, true)
 	if err != nil {
 		return res, err
 	}
-	if !res.HasUpdate {
-		return res, ErrNoUpdate
-	}
-	if res.Install == InstallApt {
-		return res, fmt.Errorf("%w: %s", ErrInstalledByApt, res.UpdateCommand)
-	}
-	if res.Install == InstallManual {
-		return res, ErrCannotSelfUpdate
+	if err := selfInstallError(res); err != nil {
+		return res, err
 	}
 
-	localPath, err := m.downloadAny(ctx, res.ArtifactURLs)
+	if len(m.publicKeys()) == 0 {
+		return res, errUnverified
+	}
+	localPath, err := m.download(ctx, res)
 	if err != nil {
 		return res, err
 	}
 	res.LocalPath = localPath
-
-	// Remove the private download dir on every failure path (else failed attempts and
-	// unverified artifacts pile up in TEMP); disarmed once the installer owns the file.
-	tmpDir := filepath.Dir(localPath)
-	installing := false
+	installing := true
 	defer func() {
 		if !installing {
-			_ = os.RemoveAll(tmpDir)
-			res.LocalPath = "" // a path this call deleted must not travel back to the UI
+			_ = os.RemoveAll(filepath.Dir(localPath))
+			res.LocalPath = ""
 		}
 	}()
-
-	if m.cfg.PublicKeyBase64 == "" {
-		return res, fmt.Errorf("updater: refusing to run an unverified update - set modules.updater.public_key_base_64 and sign releases with `scorix appcast`")
-	}
-	data, err := os.ReadFile(localPath)
-	if err != nil {
-		return res, fmt.Errorf("updater: read downloaded artifact: %w", err)
-	}
-	if err := m.VerifyEd25519(m.cfg.PublicKeyBase64, res.SigBase64, data); err != nil {
-		return res, fmt.Errorf("updater: signature verification failed (refusing to install): %w", err)
-	}
-	logger.Info("[updater] signature verified")
-	installing = true // installer owns the file from here; don't delete it
 
 	// Raise the floor BEFORE the installer: RunInstaller may never return, so
 	// persisting afterwards is unreliable. Signatures already passed, so committing now is safe.
@@ -723,17 +731,68 @@ func (m *UpdaterModule) Permissions() module.PermissionSet {
 	}
 }
 
-func (m *UpdaterModule) downloadAny(ctx context.Context, urls []string) (string, error) { // separate from the endpoint chain: where the manifest comes from and where the bytes do fail independently
-	if len(urls) == 0 {
-		return "", fmt.Errorf("updater: manifest names no artifact url")
+func (m *UpdaterModule) lookup(ctx context.Context, floor string) (*Result, error) {
+	format := m.cfg.Format
+	if format == "" {
+		format = installFormat(installEnvNow())
 	}
-	var errs []error
-	for _, u := range urls {
-		path, err := m.Download(ctx, defaultClient(), u)
-		if err == nil {
-			return path, nil
+	if format != "" && m.cfg.Provider != "github" {
+		res, err := m.providerNow().CheckForUpdate(ctx, floor, m.cfg.PlatformKey+"."+format)
+		if !errors.Is(err, ErrPlatformNotInAppcast) {
+			return res, err
 		}
-		errs = append(errs, fmt.Errorf("%s: %w", u, err))
 	}
-	return "", errors.Join(errs...)
+	return m.providerNow().CheckForUpdate(ctx, floor, m.cfg.PlatformKey)
+}
+
+func appcastChain(endpoints []string) UpdateProvider {
+	var provs []UpdateProvider
+	var labels []string
+	for _, u := range endpoints {
+		if u = strings.TrimSpace(u); u == "" {
+			continue
+		}
+		provs = append(provs, NewAppcastProvider(u))
+		labels = append(labels, u)
+	}
+	switch len(provs) {
+	case 0:
+		return NewAppcastProvider("")
+	case 1:
+		return provs[0]
+	default:
+		return newChainProvider(provs, labels)
+	}
+}
+
+func installerCommand(path string) (string, []string) {
+	if strings.EqualFold(filepath.Ext(strings.Trim(path, `"`)), ".exe") {
+		return path, []string{"/S"}
+	}
+	return "msiexec.exe", msiexecArgs(path)
+}
+
+func startInstallerAtQuit(path string, elevate bool) error {
+	switch runtime.GOOS {
+	case "windows":
+		if strings.ContainsAny(path, "'\"`\r\n") {
+			return fmt.Errorf("refusing to install: unsafe characters in installer path %q", path)
+		}
+		exe, args := installerCommand(path)
+		if !elevate {
+			cmd := exec.Command(exe, args...)
+			cmd.Dir = filepath.Dir(path)
+			return cmd.Start()
+		}
+		qexe, qargs := installerCommand(`"` + path + `"`)
+		script := fmt.Sprintf(`Start-Process -FilePath "%s" -ArgumentList '%s' -Verb RunAs`, strings.Trim(qexe, `"`), strings.Join(qargs, " "))
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
+		cmd.Dir = filepath.Dir(path)
+		return cmd.Start()
+	case "darwin":
+		return runInstallerDarwin(context.Background(), path, false)
+	case "linux":
+		return runInstallerLinux(context.Background(), path, false)
+	}
+	return fmt.Errorf("auto-install not supported on %s", runtime.GOOS)
 }

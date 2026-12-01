@@ -384,3 +384,36 @@ func TestValidateRefusesAShellTypeGenerateDoesNotKnow(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRefusesAnAptRepoWithoutItsPublicKey(t *testing.T) {
+	apt := manifest + "package:\n  linux:\n    apt:\n      url: https://cdn/app/apt\n      public_key: installer/linux/apt.asc\n"
+	for name, key := range map[string]string{"missing": "", "not armored": "binary junk"} {
+		dir := project(t, apt, okProto, okSchema)
+		if key != "" {
+			if err := os.MkdirAll(filepath.Join(dir, "installer", "linux"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "installer", "linux", "apt.asc"), []byte(key), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, _ := validate(t, dir)
+		var hit bool
+		for _, f := range only(t, res, "error") {
+			hit = hit || strings.Contains(f.Message, "package.linux.apt.public_key")
+		}
+		if !hit {
+			t.Errorf("%s: no error about the apt key; got %+v", name, res.Findings)
+		}
+	}
+	dir := project(t, apt, okProto, okSchema)
+	if err := os.MkdirAll(filepath.Join(dir, "installer", "linux"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installer", "linux", "apt.asc"), []byte("-----BEGIN PGP PUBLIC KEY BLOCK-----\nx\n-----END PGP PUBLIC KEY BLOCK-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := validate(t, dir); len(only(t, res, "error")) != 0 {
+		t.Fatalf("an armored key was refused: %+v", res.Findings)
+	}
+}

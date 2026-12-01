@@ -12,12 +12,19 @@ type StaticAppcast struct {
 	PubDate   string                      `json:"pub_date,omitempty"`
 	Notes     string                      `json:"notes,omitempty"`
 	Platforms map[string]PlatformArtifact `json:"platforms"`
+	// Every copy below MinimumVersion, and every copy at all when Critical, is offered the
+	// update past phased rollout and a skipped version.
+	MinimumVersion     string `json:"minimum_version,omitempty"`
+	Critical           bool   `json:"critical,omitempty"`
+	PhasedRolloutHours int    `json:"phased_rollout_hours,omitempty"`
 }
 
 type PlatformArtifact struct {
 	URLs             []string `json:"urls"` // one per host, tried in order; the artifact need not live where the manifest does
 	SignatureBase64  string   `json:"signature,omitempty"`
 	WithElevatedTask bool     `json:"with_elevated_task,omitempty"`
+	Format           string   `json:"format,omitempty"`
+	Signatures       []string `json:"signatures,omitempty"`
 }
 
 type DynamicAppcast struct {
@@ -65,6 +72,11 @@ func (p *AppcastProvider) CheckForUpdate(ctx context.Context, currentVersion, pl
 			ArtifactURLs: plat.URLs,
 			SigBase64:    plat.SignatureBase64,
 			Elevate:      plat.WithElevatedTask,
+			Format:       plat.Format,
+			Signatures:   plat.Signatures,
+			Critical:     stat.Critical || (stat.MinimumVersion != "" && isNewer(stat.MinimumVersion, currentVersion)),
+			PubDate:      stat.PubDate,
+			phasedHours:  stat.PhasedRolloutHours,
 		}, nil
 	}
 

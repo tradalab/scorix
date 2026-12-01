@@ -66,3 +66,30 @@ func (env installEnv) runningAppImage() string {
 	image, _ := appimage.Of(env.exe, env.appImage, env.appDir)
 	return image
 }
+
+func installFormat(env installEnv) string {
+	if env.goos != "linux" {
+		return ""
+	}
+	if env.runningAppImage() != "" {
+		return "appimage"
+	}
+	dir, pkg := filepath.Split(env.exe)
+	if dir != "/usr/bin/" || pkg == "" {
+		return ""
+	}
+	for _, list := range []string{pkg + ".list", pkg + ":" + runtime.GOARCH + ".list"} {
+		if env.exists("/var/lib/dpkg/info/" + list) {
+			return "deb"
+		}
+	}
+	return ""
+}
+
+func selfInstallable(format string) bool {
+	switch format {
+	case "msi", "nsis", "dmg", "appimage":
+		return true
+	}
+	return false
+}
