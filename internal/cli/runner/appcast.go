@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -242,19 +241,6 @@ func appcast(ctx context.Context, opt AppcastOptions, res *AppcastResult) error 
 		res.Manifest, res.Entries = out, len(platforms)
 		fmt.Printf("==> wrote %s (%d platform entries)\n", out, len(platforms))
 	}
-	return nil
-}
-
-// GenerateKeypair prints a fresh Ed25519 keypair (base64).
-func GenerateKeypair() error {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	fmt.Println("PUBLIC_KEY_B64 =", base64.StdEncoding.EncodeToString(pub))
-	fmt.Println("PRIVATE_KEY_B64 =", base64.StdEncoding.EncodeToString(priv))
-	fmt.Println("\nSet the public key in scorix.yaml (modules.updater.public_key_base_64).")
-	fmt.Println("Keep the private key secret; expose it to `scorix appcast` via the env named in package.update.sign_key_env.")
 	return nil
 }
 

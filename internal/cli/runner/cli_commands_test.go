@@ -14,7 +14,7 @@ import (
 
 func TestAKeypairKeygenPrintsIsOneAppcastLoadsAndItsSignatureVerifiesWithThePrintedPublicKey(t *testing.T) {
 	out := captureStdout(t, func() {
-		if err := GenerateKeypair(); err != nil {
+		if err := KeygenUpdater(t.TempDir(), os.Stdout); err != nil {
 			t.Error(err)
 		}
 	})
@@ -39,7 +39,7 @@ func TestAKeypairKeygenPrintsIsOneAppcastLoadsAndItsSignatureVerifiesWithThePrin
 	if !strings.Contains(out, "modules.updater.public_key_base_64") || !strings.Contains(out, "package.update.sign_key_env") {
 		t.Errorf("keygen no longer says where each key goes:\n%s", out)
 	}
-	again := captureStdout(t, func() { _ = GenerateKeypair() })
+	again := captureStdout(t, func() { _ = KeygenUpdater(t.TempDir(), os.Stdout) })
 	if strings.Contains(again, pubB64[1]) {
 		t.Fatal("two keygen runs printed the same key")
 	}
