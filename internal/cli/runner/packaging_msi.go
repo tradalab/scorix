@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"github.com/tradalab/scorix/internal/cli/template"
 )
 
-// windowsPackager builds a Windows MSI with the WiX Toolset (v6).
 type windowsPackager struct{}
 
 func (windowsPackager) Package(ctx context.Context, bc *BuildContext) (string, error) {
@@ -24,7 +24,7 @@ func (windowsPackager) Package(ctx context.Context, bc *BuildContext) (string, e
 
 	wixPath, err := exec.LookPath("wix")
 	if err != nil {
-		return "", fmt.Errorf("wix CLI not found in PATH - install WiX Toolset v6 (`dotnet tool install --global wix`), then verify with `scorix doctor`")
+		return "", fmt.Errorf("wix CLI not found in PATH - %s, then verify with `scorix doctor`", wixSetupSteps)
 	}
 
 	// WiX sources reference the icon beside the binary, so stage a copy named <ProductName>.ico.
@@ -57,7 +57,10 @@ func (windowsPackager) Package(ctx context.Context, bc *BuildContext) (string, e
 		return "", err
 	}
 
-	ensureWixExtensions(ctx, wixPath)
+	wixVer, err := ensureWixExtensions(ctx, wixPath)
+	if err != nil {
+		return "", err
+	}
 
 	if err := os.MkdirAll(bc.ArtifactDir, 0o755); err != nil {
 		return "", err
@@ -65,9 +68,10 @@ func (windowsPackager) Package(ctx context.Context, bc *BuildContext) (string, e
 	artifact := filepath.Join(bc.ArtifactDir, fmt.Sprintf("%s-%s-windows-%s.msi", bc.ProductName, bc.Version, bc.Arch))
 
 	args := append([]string{"build"}, wxs...)
+	for _, ext := range wixExtensions {
+		args = append(args, "-ext", ext+"/"+wixVer)
+	}
 	args = append(args,
-		"-ext", "WixToolset.UI.wixext",
-		"-ext", "WixToolset.Util.wixext",
 		"-d", "BinPath="+bc.TempDir,
 		"-d", "Manufacturer="+bc.Manufacturer,
 		"-d", "ProductName="+bc.ProductName,
@@ -125,14 +129,88 @@ func scaffoldWindowsInstaller(bc *BuildContext) error {
 	return writeTemplateFS(template.InstallerWindows, dest, scaffoldData(bc))
 }
 
-func ensureWixExtensions(ctx context.Context, wixPath string) {
-	for _, ext := range []string{"WixToolset.UI.wixext", "WixToolset.Util.wixext"} {
-		// Best-effort: if already present or offline, the later `wix build`
-		// surfaces a clear error.
-		cmd := exec.CommandContext(ctx, wixPath, "extension", "add", "-g", ext)
-		cmd.Stderr = os.Stderr
-		_ = cmd.Run()
+var wixExtensions = []string{"WixToolset.UI.wixext", "WixToolset.Util.wixext"}
+
+const wixSetupSteps = "install the WiX CLI (`dotnet tool install --global wix`), on WiX 7+ accept the OSMF EULA (`wix eula accept wix7`), then add both extensions at the CLI's own version (`wix extension add -g WixToolset.UI.wixext/<v> WixToolset.Util.wixext/<v>`, <v> from `wix --version`)"
+
+func wixCLIVersion(out string) string {
+	for _, field := range strings.Fields(out) {
+		v, _, _ := strings.Cut(strings.TrimPrefix(field, "v"), "+")
+		if v != "" && v[0] >= '0' && v[0] <= '9' && strings.Contains(v, ".") {
+			return v
+		}
 	}
+	return ""
+}
+
+func installedWixExtensions(out string) map[string]bool {
+	have := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || strings.Contains(line, "(damaged)") {
+			continue
+		}
+		have[f[0]+"/"+strings.TrimPrefix(f[1], "v")] = true
+	}
+	return have
+}
+
+func runWix(ctx context.Context, wixPath string, args ...string) (string, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, wixPath, args...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	out := strings.TrimSpace(stdout.String() + "\n" + stderr.String())
+	if err != nil {
+		return "", fmt.Errorf("wix %s: %w: %s - %s", strings.Join(args, " "), err, out, wixSetupSteps)
+	}
+	return out, nil
+}
+
+func missingWixExtensions(ctx context.Context, wixPath string) (string, []string, error) {
+	out, err := runWix(ctx, wixPath, "--version")
+	if err != nil {
+		return "", nil, err
+	}
+	version := wixCLIVersion(out)
+	if version == "" {
+		return "", nil, fmt.Errorf("wix --version printed %q, not a version - %s", strings.TrimSpace(out), wixSetupSteps)
+	}
+	listed, err := runWix(ctx, wixPath, "extension", "list", "-g")
+	if err != nil {
+		return "", nil, err
+	}
+	have := installedWixExtensions(listed)
+	var missing []string
+	for _, ext := range wixExtensions {
+		if !have[ext+"/"+version] {
+			missing = append(missing, ext+"/"+version)
+		}
+	}
+	return version, missing, nil
+}
+
+func ensureWixExtensions(ctx context.Context, wixPath string) (string, error) {
+	version, missing, err := missingWixExtensions(ctx, wixPath)
+	if err != nil {
+		return "", err
+	}
+	if len(missing) == 0 {
+		return version, nil
+	}
+	for _, ref := range missing {
+		fmt.Printf("==> wix extension add -g %s\n", ref)
+		if _, err := runWix(ctx, wixPath, "extension", "add", "-g", ref); err != nil {
+			return "", err
+		}
+	}
+	if _, still, err := missingWixExtensions(ctx, wixPath); err != nil {
+		return "", err
+	} else if len(still) > 0 {
+		return "", fmt.Errorf("wix extension add -g reported success but wix %s still lists no %s - %s", version, strings.Join(still, ", "), wixSetupSteps)
+	}
+	return version, nil
 }
 
 // wixVersion normalizes a semver-ish string to the numeric x.y.z MSI expects.

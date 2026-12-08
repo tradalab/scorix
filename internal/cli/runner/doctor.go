@@ -85,7 +85,7 @@ func doctorChecks(ctx context.Context, res *DoctorResult) error {
 	switch runtime.GOOS {
 	case "windows":
 		soft = append(soft,
-			tool{"wix", "Windows MSI packaging (scorix package) - `dotnet tool install --global wix`"},
+			tool{"wix", "Windows MSI packaging (scorix package) - " + wixSetupSteps},
 			tool{"makensis", "NSIS installer (scorix package --format nsis) - `winget install NSIS.NSIS`"},
 			tool{"signtool", "Windows code signing (optional; package.sign.windows) - ships with the Windows SDK"},
 		)
@@ -116,6 +116,9 @@ func doctorChecks(ctx context.Context, res *DoctorResult) error {
 	}
 
 	if runtime.GOOS == "windows" {
+		if wixPath, err := exec.LookPath("wix"); err == nil {
+			checkWixExtensions(ctx, res, wixPath)
+		}
 		checkWebView2Runtime(res)
 	}
 	if fileExists(filepath.Join("android", "settings.gradle.kts")) {
@@ -123,6 +126,22 @@ func doctorChecks(ctx context.Context, res *DoctorResult) error {
 	}
 	checkCrashReports(res)
 	return nil
+}
+
+func checkWixExtensions(ctx context.Context, res *DoctorResult, wixPath string) {
+	version, missing, err := missingWixExtensions(ctx, wixPath)
+	switch {
+	case err != nil:
+		res.add(DoctorCheck{Name: "wix extensions", Status: "warn", Hint: err.Error()})
+	case len(missing) > 0:
+		res.add(DoctorCheck{
+			Name:   "wix extensions",
+			Status: "warn",
+			Hint:   fmt.Sprintf("wix %s has no %s - scorix package adds them, or run `wix extension add -g %s`", version, strings.Join(missing, ", "), strings.Join(missing, " ")),
+		})
+	default:
+		res.add(DoctorCheck{Name: "wix extensions", Status: "ok", Detail: version})
+	}
 }
 
 // Gated on `scorix mobile init`: SDK warnings on a desktop-only app would bury the real ones.
