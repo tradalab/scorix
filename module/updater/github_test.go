@@ -36,3 +36,15 @@ func TestAssetMatchesPlatform(t *testing.T) {
 		})
 	}
 }
+
+func TestAssetMatchesPlatformByInstallerFormat(t *testing.T) {
+	if !assetMatchesPlatform("redishub_1.20.0_amd64.deb", "linux-amd64") {
+		t.Error("a .deb named the Debian way did not match linux-amd64")
+	}
+	if assetMatchesPlatform("redishub_1.20.0_amd64.deb", "windows-amd64") {
+		t.Error("a .deb matched windows")
+	}
+	if assetMatchesPlatform("redishub_1.20.0_arm64.deb", "linux-amd64") {
+		t.Error("an arm64 .deb matched amd64")
+	}
+}

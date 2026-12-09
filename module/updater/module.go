@@ -205,10 +205,14 @@ func httpGet(ctx context.Context, c *http.Client, url string, headers map[string
 		return nil, ErrNoUpdate
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("bad status %d", resp.StatusCode)
+		return nil, httpStatusError(resp.StatusCode)
 	}
 	return io.ReadAll(resp.Body)
 }
+
+type httpStatusError int
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("bad status %d", int(e)) }
 
 func isNewer(remote, local string) bool {
 	r := ensureV(remote)
@@ -736,7 +740,7 @@ func (m *UpdaterModule) lookup(ctx context.Context, floor string) (*Result, erro
 	if format == "" {
 		format = installFormat(installEnvNow())
 	}
-	if format != "" && m.cfg.Provider != "github" {
+	if format != "" {
 		res, err := m.providerNow().CheckForUpdate(ctx, floor, m.cfg.PlatformKey+"."+format)
 		if !errors.Is(err, ErrPlatformNotInAppcast) {
 			return res, err

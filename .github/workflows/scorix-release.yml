@@ -346,7 +346,7 @@ jobs:
               --base-url "$CDN_PRIMARY/$APP_PREFIX/$APP_VERSION" \
               --base-url "$CDN_MIRROR/$APP_PREFIX/$APP_VERSION"
           else
-            scorix appcast -d .
+            scorix appcast -d . --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$APP_VERSION"
           fi
 
       # Writes artifacts/apt only when scorix.yaml has package.linux.apt; without
@@ -455,6 +455,7 @@ jobs:
             artifacts/*.deb
             artifacts/*.sig
             artifacts/SHA256SUMS
+            artifacts/appcast.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
