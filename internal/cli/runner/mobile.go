@@ -711,30 +711,38 @@ func (w *AndroidWidget) UnmarshalYAML(n *yaml.Node) error {
 	if err := rest.Decode((*plain)(w)); err != nil {
 		return err
 	}
+	var err error
+	w.Label, w.Labels, err = decodeLabel(label, "android.widgets")
+	return err
+}
+
+func decodeLabel(label *yaml.Node, key string) (string, []WidgetLabel, error) {
+	var text string
+	var labels []WidgetLabel
 	switch label.Kind {
 	case 0:
 	case yaml.ScalarNode:
-		w.Label = label.Value
+		text = label.Value
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(label.Content); i += 2 {
 			k, v := label.Content[i], label.Content[i+1]
 			if v.Kind != yaml.ScalarNode {
-				return fmt.Errorf("line %d: android.widgets label %s must be text", v.Line, k.Value)
+				return "", nil, fmt.Errorf("line %d: %s label %s must be text", v.Line, key, k.Value)
 			}
-			w.Labels = append(w.Labels, WidgetLabel{Lang: k.Value, Text: v.Value})
+			labels = append(labels, WidgetLabel{Lang: k.Value, Text: v.Value})
 		}
-		for _, l := range w.Labels {
+		for _, l := range labels {
 			if l.Lang == "default" {
-				w.Label = l.Text
+				text = l.Text
 			}
 		}
-		if w.Label == "" && len(w.Labels) > 0 {
-			w.Label = w.Labels[0].Text
+		if text == "" && len(labels) > 0 {
+			text = labels[0].Text
 		}
 	default:
-		return fmt.Errorf("line %d: android.widgets label must be text or a map of language to text", label.Line)
+		return "", nil, fmt.Errorf("line %d: %s label must be text or a map of language to text", label.Line, key)
 	}
-	return nil
+	return text, labels, nil
 }
 
 type androidWidget struct {
@@ -809,24 +817,34 @@ func androidWidgets(root string, cfg *ProjectConfig, on bool) ([]androidWidget, 
 		if len(d.Labels) > 0 {
 			w.Label, w.Default = "@string/scorix_widget_label_"+d.ID, androidString(d.Label)
 		}
-		for _, l := range d.Labels {
-			if l.Lang == "default" {
-				continue
-			}
-			m := widgetLangRe.FindStringSubmatch(l.Lang)
-			if m == nil {
-				return nil, UsageError(fmt.Errorf("android.widgets %s label language %q must be a code such as vi or pt-BR, or default", d.ID, l.Lang))
-			}
-			if l.Text == "" {
-				return nil, UsageError(fmt.Errorf("android.widgets %s label %s is empty", d.ID, l.Lang))
-			}
-			q := m[1]
-			if m[2] != "" {
-				q += "-r" + m[2]
-			}
-			w.Labels = append(w.Labels, WidgetLabel{Lang: q, Text: androidString(l.Text)})
+		qualified, err := qualifyLabels("android.widgets", d.ID, d.Labels)
+		if err != nil {
+			return nil, err
 		}
+		w.Labels = qualified
 		out = append(out, w)
+	}
+	return out, nil
+}
+
+func qualifyLabels(key, id string, labels []WidgetLabel) ([]WidgetLabel, error) {
+	var out []WidgetLabel
+	for _, l := range labels {
+		if l.Lang == "default" {
+			continue
+		}
+		m := widgetLangRe.FindStringSubmatch(l.Lang)
+		if m == nil {
+			return nil, UsageError(fmt.Errorf("%s %s label language %q must be a code such as vi or pt-BR, or default", key, id, l.Lang))
+		}
+		if l.Text == "" {
+			return nil, UsageError(fmt.Errorf("%s %s label %s is empty", key, id, l.Lang))
+		}
+		q := m[1]
+		if m[2] != "" {
+			q += "-r" + m[2]
+		}
+		out = append(out, WidgetLabel{Lang: q, Text: androidString(l.Text)})
 	}
 	return out, nil
 }

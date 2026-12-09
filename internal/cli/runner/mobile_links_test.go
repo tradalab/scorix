@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestDeepLinksBecomeVerifiedIntentFiltersOnTheLauncher(t *testing.T) {
@@ -108,14 +110,41 @@ func TestStaticShortcutsWriteXMLPerBuildTypeAndLabels(t *testing.T) {
 
 func TestStaticShortcutsRefuseBadEntries(t *testing.T) {
 	for name, s := range map[string][]AndroidShortcut{
-		"no label":  {{ID: "a"}},
-		"bad id":    {{ID: "a b", Label: "A"}},
-		"duplicate": {{ID: "a", Label: "A"}, {ID: "a", Label: "B"}},
-		"icon path": {{ID: "a", Label: "A", Icon: "res/ic.png"}},
-		"route ref": {{ID: "a", Label: "A", Route: "@string/home"}},
+		"no label":   {{ID: "a"}},
+		"bad id":     {{ID: "a b", Label: "A"}},
+		"duplicate":  {{ID: "a", Label: "A"}, {ID: "a", Label: "B"}},
+		"icon path":  {{ID: "a", Label: "A", Icon: "res/ic.png"}},
+		"route ref":  {{ID: "a", Label: "A", Route: "@string/home"}},
+		"bad lang":   {{ID: "a", Label: "A", Labels: []WidgetLabel{{Lang: "Vietnamese", Text: "A"}}}},
+		"empty lang": {{ID: "a", Label: "A", Labels: []WidgetLabel{{Lang: "vi", Text: ""}}}},
 	} {
 		if _, err := androidShortcuts(&ProjectConfig{Android: &AndroidConfig{Shortcuts: s}}); exitCode(err) != ExitUsage {
 			t.Errorf("%s: err = %v, want a usage error", name, err)
+		}
+	}
+}
+
+func TestAShortcutLabelPerLanguageBecomesOneStringPerValuesFolder(t *testing.T) {
+	var cfg ProjectConfig
+	yml := "android:\n  shortcuts:\n    - { id: profile, route: /chart, label: { default: My chart, vi: Lá số của tôi, pt-BR: Meu mapa } }\n"
+	if err := yaml.Unmarshal([]byte(yml), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	shortcuts, err := androidShortcuts(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeAndroidShortcuts(dir, "dev.demo.app", "", ".MainActivity", shortcuts); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{
+		"values":        `<string name="scorix_shortcut_profile">My chart</string>`,
+		"values-vi":     `<string name="scorix_shortcut_profile">Lá số của tôi</string>`,
+		"values-pt-rBR": `<string name="scorix_shortcut_profile">Meu mapa</string>`,
+	} {
+		if got := readGenerated(t, dir, ".scorix/shortcuts/main/res/"+file+"/scorix_shortcuts.xml"); !strings.Contains(got, want) {
+			t.Errorf("%s lacks %s:\n%s", file, want, got)
 		}
 	}
 }
