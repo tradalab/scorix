@@ -108,7 +108,7 @@ func TestADebWithAptConfigShipsItsSourcesListAndKeyring(t *testing.T) {
 		t.Fatalf("conffiles = %q", got)
 	}
 	data := readTarGz(t, members[2].body)
-	want := "deb [signed-by=/usr/share/keyrings/myapp-archive-keyring.asc] https://cdn.example.com/myapp/apt stable main\n"
+	want := "deb [arch=amd64 signed-by=/usr/share/keyrings/myapp-archive-keyring.asc] https://cdn.example.com/myapp/apt stable main\n"
 	if got := string(data["./etc/apt/sources.list.d/myapp.list"]); got != want {
 		t.Fatalf("sources list = %q", got)
 	}

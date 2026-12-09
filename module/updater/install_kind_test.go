@@ -22,10 +22,10 @@ func TestHowACopyUpdatesFollowsHowItWasInstalled(t *testing.T) {
 		{"mac bundle", installEnv{goos: "darwin", exe: "/Applications/S3Hub.app/Contents/MacOS/s3hub", exists: none}, InstallSelf, ""},
 		{"mac dev build", installEnv{goos: "darwin", exe: "/Users/u/src/s3hub/s3hub", exists: none}, InstallManual, ""},
 		{"appimage", installEnv{goos: "linux", exe: "/tmp/.mount_s3hubX/usr/bin/s3hub", appImage: "/home/u/S3Hub.AppImage", appDir: "/tmp/.mount_s3hubX", exists: aptList}, InstallSelf, ""},
-		{"deb started from another AppImage's terminal", installEnv{goos: "linux", exe: "/usr/bin/s3hub", appImage: "/opt/Editor.AppImage", appDir: "/tmp/.mount_EditorY", exists: aptList}, InstallApt, "sudo apt update && sudo apt install --only-upgrade s3hub"},
+		{"deb started from another AppImage's terminal", installEnv{goos: "linux", exe: "/usr/bin/s3hub", appImage: "/opt/Editor.AppImage", appDir: "/tmp/.mount_EditorY", exists: aptList}, InstallApt, "sudo apt update; sudo apt install --only-upgrade s3hub"},
 		{"binary started from another AppImage's terminal", installEnv{goos: "linux", exe: "/opt/s3hub/s3hub", appImage: "/opt/Editor.AppImage", appDir: "/tmp/.mount_EditorY", exists: none}, InstallManual, ""},
-		{"APPIMAGE without APPDIR", installEnv{goos: "linux", exe: "/usr/bin/s3hub", appImage: "/opt/Editor.AppImage", exists: aptList}, InstallApt, "sudo apt update && sudo apt install --only-upgrade s3hub"},
-		{"deb with the apt repository", installEnv{goos: "linux", exe: "/usr/bin/s3hub", exists: aptList}, InstallApt, "sudo apt update && sudo apt install --only-upgrade s3hub"},
+		{"APPIMAGE without APPDIR", installEnv{goos: "linux", exe: "/usr/bin/s3hub", appImage: "/opt/Editor.AppImage", exists: aptList}, InstallApt, "sudo apt update; sudo apt install --only-upgrade s3hub"},
+		{"deb with the apt repository", installEnv{goos: "linux", exe: "/usr/bin/s3hub", exists: aptList}, InstallApt, "sudo apt update; sudo apt install --only-upgrade s3hub"},
 		{"deb without the apt repository", installEnv{goos: "linux", exe: "/usr/bin/s3hub", exists: none}, InstallManual, ""},
 		{"binary outside /usr/bin", installEnv{goos: "linux", exe: "/opt/s3hub/s3hub", exists: func(string) bool { return true }}, InstallManual, ""},
 	} {

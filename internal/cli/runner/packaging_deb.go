@@ -64,7 +64,7 @@ func buildDeb(bc *BuildContext) (string, error) {
 			return "", fmt.Errorf("deb: %w", err)
 		}
 		files = append(files,
-			debFile{"./" + aptSourcesPath(pkgName), 0o644, []byte(aptSourcesLine(c, pkgName))},
+			debFile{"./" + aptSourcesPath(pkgName), 0o644, []byte(aptSourcesLine(c, pkgName, arch))},
 			debFile{"./" + aptKeyringPath(pkgName), 0o644, pub},
 		)
 		conffiles = append(conffiles, "/"+aptSourcesPath(pkgName))

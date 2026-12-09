@@ -56,8 +56,8 @@ func aptKeyringPath(pkgName string) string {
 	return "usr/share/keyrings/" + pkgName + "-archive-keyring.asc"
 }
 
-func aptSourcesLine(c *AptConfig, pkgName string) string {
-	return fmt.Sprintf("deb [signed-by=/%s] %s %s %s\n", aptKeyringPath(pkgName), strings.TrimRight(c.URL, "/"), c.suite(), c.component())
+func aptSourcesLine(c *AptConfig, pkgName, arch string) string {
+	return fmt.Sprintf("deb [arch=%s signed-by=/%s] %s %s %s\n", arch, aptKeyringPath(pkgName), strings.TrimRight(c.URL, "/"), c.suite(), c.component())
 }
 
 func readAptPublicKey(root string, c *AptConfig) ([]byte, error) {

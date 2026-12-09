@@ -56,7 +56,7 @@ func detectInstall(env installEnv) (kind, command string) {
 			return InstallSelf, ""
 		}
 		if dir, pkg := filepath.Split(env.exe); dir == "/usr/bin/" && pkg != "" && env.exists("/etc/apt/sources.list.d/"+pkg+".list") {
-			return InstallApt, "sudo apt update && sudo apt install --only-upgrade " + pkg
+			return InstallApt, "sudo apt update; sudo apt install --only-upgrade " + pkg
 		}
 	}
 	return InstallManual, ""
