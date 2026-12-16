@@ -52,6 +52,13 @@
                 "activity com.google.android.play.core.common.PlayCoreDialogWrapperActivity"
             ]
         },
+        "scorix-recorder": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.RECORD_AUDIO"
+            ],
+            "components": []
+        },
         "scorix-scanner": {
             "dependencies": [
                 "com.google.zxing:core:3.5.3"

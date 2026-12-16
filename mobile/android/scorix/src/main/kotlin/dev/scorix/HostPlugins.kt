@@ -223,6 +223,53 @@ abstract class AudioPluginBase : ScorixPlugin {
     }
 }
 
+/** The `recorder` plugin, implemented as RecorderPlugin. */
+abstract class RecorderPluginBase : ScorixPlugin {
+    final override val name = "recorder"
+
+    /** Asks for the microphone on first use. Rejects busy while a recording runs, denied when the user refuses, unavailable when the app does not declare RECORD_AUDIO. */
+    abstract fun start(req: RecorderStart, reply: Reply<RecorderStatus>)
+
+    /** Rejects not_found when nothing was recorded since the last Stop or Cancel. */
+    abstract fun stop(req: Empty, reply: Reply<Recording>)
+
+    /** Drops the recording; nothing recording is not an error. */
+    abstract fun cancel(req: Empty, reply: Reply<Empty>)
+
+    abstract fun status(req: Empty, reply: Reply<RecorderStatus>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "start" -> start(RecorderStart.fromJson(args), Reply(call) { it.toJson() })
+            "stop" -> stop(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "cancel" -> cancel(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "status" -> status(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "recorder has no method $method")
+        }
+    }
+}
+
+/** The `speech` plugin, implemented as SpeechPlugin. */
+abstract class SpeechPluginBase : ScorixPlugin {
+    final override val name = "speech"
+
+    /** Resolves once the text has been read. Rejects canceled when Stop or a later Speak cuts it in, unsupported when no installed voice reads lang, unavailable when the device has no engine. */
+    abstract fun speak(req: SpeechText, reply: Reply<Empty>)
+
+    abstract fun stop(req: Empty, reply: Reply<Empty>)
+
+    abstract fun available(req: SpeechLang, reply: Reply<SpeechSupport>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "speak" -> speak(SpeechText.fromJson(args), Reply(call) { it.toJson() })
+            "stop" -> stop(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "available" -> available(SpeechLang.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "speech has no method $method")
+        }
+    }
+}
+
 /** The `shortcut` plugin, implemented as ShortcutPlugin. */
 abstract class ShortcutPluginBase : ScorixPlugin {
     final override val name = "shortcut"
@@ -1168,6 +1215,57 @@ data class Position(
     }
 }
 
+data class RecorderStart(
+    val maxMs: Int = 0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("max_ms", maxMs)
+
+    companion object {
+        fun fromJson(o: JSONObject) = RecorderStart(
+            maxMs = o.optInt("max_ms"),
+        )
+    }
+}
+
+data class RecorderStatus(
+    val recording: Boolean = false,
+    val elapsedMs: Long = 0L,
+    val level: Double = 0.0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("recording", recording)
+        .put("elapsed_ms", elapsedMs)
+        .put("level", level)
+
+    companion object {
+        fun fromJson(o: JSONObject) = RecorderStatus(
+            recording = o.optBoolean("recording"),
+            elapsedMs = o.optLong("elapsed_ms"),
+            level = o.optDouble("level", 0.0),
+        )
+    }
+}
+
+data class Recording(
+    val data: ByteArray = ByteArray(0),
+    val mime: String = "",
+    val durationMs: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+        .put("mime", mime)
+        .put("duration_ms", durationMs)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Recording(
+            data = if (o.isNull("data")) ByteArray(0) else Base64.decode(o.optString("data"), Base64.DEFAULT),
+            mime = o.optString("mime"),
+            durationMs = o.optLong("duration_ms"),
+        )
+    }
+}
+
 data class ReviewOutcome(
     val shown: String = "",
 ) {
@@ -1285,6 +1383,57 @@ data class ShortcutList(
     companion object {
         fun fromJson(o: JSONObject) = ShortcutList(
             items = o.optJSONArray("items")?.let { a -> List(a.length()) { ShortcutItem.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+        )
+    }
+}
+
+data class SpeechLang(
+    val lang: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("lang", lang)
+
+    companion object {
+        fun fromJson(o: JSONObject) = SpeechLang(
+            lang = o.optString("lang"),
+        )
+    }
+}
+
+data class SpeechSupport(
+    val available: Boolean = false,
+    val needsData: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("available", available)
+        .put("needs_data", needsData)
+
+    companion object {
+        fun fromJson(o: JSONObject) = SpeechSupport(
+            available = o.optBoolean("available"),
+            needsData = o.optBoolean("needs_data"),
+        )
+    }
+}
+
+data class SpeechText(
+    val text: String = "",
+    val lang: String = "",
+    val rate: Double = 0.0,
+    val pitch: Double = 0.0,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("text", text)
+        .put("lang", lang)
+        .put("rate", rate)
+        .put("pitch", pitch)
+
+    companion object {
+        fun fromJson(o: JSONObject) = SpeechText(
+            text = o.optString("text"),
+            lang = o.optString("lang"),
+            rate = o.optDouble("rate", 0.0),
+            pitch = o.optDouble("pitch", 0.0),
         )
     }
 }

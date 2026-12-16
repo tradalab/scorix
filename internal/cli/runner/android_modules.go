@@ -23,6 +23,7 @@ var androidModules = map[string]func(androidModuleUse) bool{
 	"scorix-bluetooth":    func(u androidModuleUse) bool { return u.Mods["bluetooth"] },
 	"scorix-location":     func(u androidModuleUse) bool { return u.Mods["geolocation"] },
 	"scorix-notification": func(u androidModuleUse) bool { return u.Mods["notification"] },
+	"scorix-recorder":     func(u androidModuleUse) bool { return u.Mods["recorder"] },
 	"scorix-scanner":      func(u androidModuleUse) bool { return u.Mods["scanner"] },
 	"scorix-widget": func(u androidModuleUse) bool {
 		return u.Mods["widget"] && u.Android != nil && len(u.Android.Widgets) > 0

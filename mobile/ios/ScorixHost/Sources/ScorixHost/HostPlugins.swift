@@ -218,6 +218,52 @@ extension AudioPluginBase {
     }
 }
 
+/// The `recorder` plugin, implemented as RecorderPlugin.
+protocol RecorderPluginBase: ScorixPlugin {
+    /// Asks for the microphone on first use. Rejects busy while a recording runs, denied when the user refuses, unavailable when the app does not declare RECORD_AUDIO.
+    func start(_ req: RecorderStart, reply: Reply<RecorderStatus>)
+    /// Rejects not_found when nothing was recorded since the last Stop or Cancel.
+    func stop(_ req: Empty, reply: Reply<Recording>)
+    /// Drops the recording; nothing recording is not an error.
+    func cancel(_ req: Empty, reply: Reply<Empty>)
+    func status(_ req: Empty, reply: Reply<RecorderStatus>)
+}
+
+extension RecorderPluginBase {
+    var name: String { "recorder" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "start": start(RecorderStart(json: args), reply: Reply(call) { $0.toJSON() })
+        case "stop": stop(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "cancel": cancel(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "status": status(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "recorder has no method \(method)")
+        }
+    }
+}
+
+/// The `speech` plugin, implemented as SpeechPlugin.
+protocol SpeechPluginBase: ScorixPlugin {
+    /// Resolves once the text has been read. Rejects canceled when Stop or a later Speak cuts it in, unsupported when no installed voice reads lang, unavailable when the device has no engine.
+    func speak(_ req: SpeechText, reply: Reply<Empty>)
+    func stop(_ req: Empty, reply: Reply<Empty>)
+    func available(_ req: SpeechLang, reply: Reply<SpeechSupport>)
+}
+
+extension SpeechPluginBase {
+    var name: String { "speech" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "speak": speak(SpeechText(json: args), reply: Reply(call) { $0.toJSON() })
+        case "stop": stop(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "available": available(SpeechLang(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "speech has no method \(method)")
+        }
+    }
+}
+
 /// The `shortcut` plugin, implemented as ShortcutPlugin.
 protocol ShortcutPluginBase: ScorixPlugin {
     /// Adds the shortcuts, replacing any of the same id; rejects invalid_request past the launcher's limit.
@@ -1339,6 +1385,69 @@ extension Position {
     }
 }
 
+struct RecorderStart {
+    var maxMs: Int = 0
+}
+
+extension RecorderStart {
+    init(json o: [String: Any]) {
+        self.init()
+        maxMs = (o["max_ms"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "max_ms": maxMs,
+        ]
+    }
+}
+
+struct RecorderStatus {
+    var recording: Bool = false
+    var elapsedMs: Int = 0
+    var level: Double = 0
+}
+
+extension RecorderStatus {
+    init(json o: [String: Any]) {
+        self.init()
+        recording = o["recording"] as? Bool ?? false
+        elapsedMs = (o["elapsed_ms"] as? NSNumber)?.intValue ?? 0
+        level = (o["level"] as? NSNumber)?.doubleValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "recording": recording,
+            "elapsed_ms": elapsedMs,
+            "level": level,
+        ]
+    }
+}
+
+struct Recording {
+    var data: Data = Data()
+    var mime: String = ""
+    var durationMs: Int = 0
+}
+
+extension Recording {
+    init(json o: [String: Any]) {
+        self.init()
+        data = (o["data"] as? String).flatMap { Data(base64Encoded: $0) } ?? Data()
+        mime = o["mime"] as? String ?? ""
+        durationMs = (o["duration_ms"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "data": data.base64EncodedString(),
+            "mime": mime,
+            "duration_ms": durationMs,
+        ]
+    }
+}
+
 struct ReviewOutcome {
     var shown: String = ""
 }
@@ -1484,6 +1593,69 @@ extension ShortcutList {
     func toJSON() -> [String: Any] {
         [
             "items": items.map { $0.toJSON() },
+        ]
+    }
+}
+
+struct SpeechLang {
+    var lang: String = ""
+}
+
+extension SpeechLang {
+    init(json o: [String: Any]) {
+        self.init()
+        lang = o["lang"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "lang": lang,
+        ]
+    }
+}
+
+struct SpeechSupport {
+    var available: Bool = false
+    var needsData: Bool = false
+}
+
+extension SpeechSupport {
+    init(json o: [String: Any]) {
+        self.init()
+        available = o["available"] as? Bool ?? false
+        needsData = o["needs_data"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "available": available,
+            "needs_data": needsData,
+        ]
+    }
+}
+
+struct SpeechText {
+    var text: String = ""
+    var lang: String = ""
+    var rate: Double = 0
+    var pitch: Double = 0
+}
+
+extension SpeechText {
+    init(json o: [String: Any]) {
+        self.init()
+        text = o["text"] as? String ?? ""
+        lang = o["lang"] as? String ?? ""
+        rate = (o["rate"] as? NSNumber)?.doubleValue ?? 0
+        pitch = (o["pitch"] as? NSNumber)?.doubleValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "text": text,
+            "lang": lang,
+            "rate": rate,
+            "pitch": pitch,
         ]
     }
 }

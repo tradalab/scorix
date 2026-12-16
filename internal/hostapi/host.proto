@@ -251,6 +251,69 @@ message AudioVolume {
   double volume = 1;
 }
 
+// Voice recording to AAC in the app's cache, one recording at a time. The recording ends by itself
+// at max_ms or when the app leaves the screen, and Stop still returns what was captured.
+// @native
+service Recorder {
+  // Asks for the microphone on first use. Rejects busy while a recording runs, denied when the
+  // user refuses, unavailable when the app does not declare RECORD_AUDIO.
+  rpc Start(RecorderStart) returns (RecorderStatus);
+  // Rejects not_found when nothing was recorded since the last Stop or Cancel.
+  rpc Stop(Empty) returns (Recording);
+  // Drops the recording; nothing recording is not an error.
+  rpc Cancel(Empty) returns (Empty);
+  rpc Status(Empty) returns (RecorderStatus);
+}
+
+message RecorderStart {
+  // 1 to 600000; 0 means 600000.
+  int32 max_ms = 1;
+}
+
+message RecorderStatus {
+  bool recording = 1;
+  int64 elapsed_ms = 2;
+  // Peak loudness since the previous Status, 0 to 1.
+  double level = 3;
+}
+
+message Recording {
+  bytes data = 1;
+  // audio/mp4 (AAC in an m4a file).
+  string mime = 2;
+  int64 duration_ms = 3;
+}
+
+// Reads text aloud through the device's text-to-speech engine.
+// @native
+service Speech {
+  // Resolves once the text has been read. Rejects canceled when Stop or a later Speak cuts it in,
+  // unsupported when no installed voice reads lang, unavailable when the device has no engine.
+  rpc Speak(SpeechText) returns (Empty);
+  rpc Stop(Empty) returns (Empty);
+  rpc Available(SpeechLang) returns (SpeechSupport);
+}
+
+message SpeechText {
+  string text = 1;
+  // A BCP 47 tag such as vi or en-US; empty means the device language.
+  string lang = 2;
+  // 0.5 to 2, 1 is normal speed.
+  double rate = 3;
+  // 0.5 to 2, 1 is normal pitch.
+  double pitch = 4;
+}
+
+message SpeechLang {
+  string lang = 1;
+}
+
+message SpeechSupport {
+  bool available = 1;
+  // The voice exists but its data is not downloaded yet.
+  bool needs_data = 2;
+}
+
 // Dynamic launcher shortcuts, from Android 7.1.
 // @native
 service Shortcut {

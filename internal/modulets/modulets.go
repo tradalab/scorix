@@ -33,10 +33,12 @@ import (
 	"github.com/tradalab/scorix/module/link"
 	"github.com/tradalab/scorix/module/logfwd"
 	"github.com/tradalab/scorix/module/notification"
+	"github.com/tradalab/scorix/module/recorder"
 	"github.com/tradalab/scorix/module/review"
 	"github.com/tradalab/scorix/module/scanner"
 	"github.com/tradalab/scorix/module/share"
 	"github.com/tradalab/scorix/module/shortcut"
+	"github.com/tradalab/scorix/module/speech"
 	"github.com/tradalab/scorix/module/sqlx"
 	"github.com/tradalab/scorix/module/store"
 	"github.com/tradalab/scorix/module/systemtray"
@@ -72,11 +74,13 @@ var Modules = []struct {
 		{"activated", reflect.TypeFor[notification.Activation]()},
 	}},
 	{"scanner", "scanner", reflect.TypeFor[*scanner.Module](), nil},
+	{"recorder", "recorder", reflect.TypeFor[*recorder.Module](), nil},
 	{"review", "review", reflect.TypeFor[*review.Module](), nil},
 	{"share", "share", reflect.TypeFor[*share.Module](), nil},
 	{"shortcut", "shortcut", reflect.TypeFor[*shortcut.Module](), []Event{
 		{"opened", reflect.TypeFor[shortcut.Launch]()},
 	}},
+	{"speech", "speech", reflect.TypeFor[*speech.Module](), nil},
 	{"sqlx", "sqlx", reflect.TypeFor[*sqlx.Module](), nil},
 	{"store", "store", reflect.TypeFor[*store.StoreModule](), nil},
 	{"systemtray", "systemtray", reflect.TypeFor[*systemtray.SystemTrayModule](), nil},

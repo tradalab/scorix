@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <application>
         <meta-data android:name="dev.scorix.registrar.core" android:value="dev.scorix.core.Registrar" />
         <!-- Files handed to the share sheet; ${applicationId} keeps two apps on one phone from clashing. -->

@@ -14,7 +14,8 @@ import dev.scorix.ScorixPlugin
 import dev.scorix.ScorixRegistrar
 import dev.scorix.SharePlugin
 import dev.scorix.ShortcutPlugin
+import dev.scorix.SpeechPlugin
 
 class Registrar : ScorixRegistrar {
-    override fun plugins(context: Context): List<ScorixPlugin> = listOf(KeystorePlugin(), ClipboardPlugin(), DialogPlugin(), BrowserPlugin(), SharePlugin(), LocalePlugin(), CapturePlugin(), HapticsPlugin(), AudioPlugin(), ShortcutPlugin(), LinkPlugin())
+    override fun plugins(context: Context): List<ScorixPlugin> = listOf(KeystorePlugin(), ClipboardPlugin(), DialogPlugin(), BrowserPlugin(), SharePlugin(), LocalePlugin(), CapturePlugin(), HapticsPlugin(), AudioPlugin(), SpeechPlugin(), ShortcutPlugin(), LinkPlugin())
 }

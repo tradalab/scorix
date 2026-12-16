@@ -243,6 +243,22 @@ type Position struct {
 	Provider   string  `json:"provider"`
 }
 
+type RecorderStart struct {
+	MaxMs int32 `json:"max_ms"`
+}
+
+type RecorderStatus struct {
+	Recording bool    `json:"recording"`
+	ElapsedMs int64   `json:"elapsed_ms"`
+	Level     float64 `json:"level"`
+}
+
+type Recording struct {
+	Data       []byte `json:"data"`
+	Mime       string `json:"mime"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
 type ReviewOutcome struct {
 	Shown string `json:"shown"`
 }
@@ -279,6 +295,22 @@ type ShortcutItem struct {
 
 type ShortcutList struct {
 	Items []ShortcutItem `json:"items"`
+}
+
+type SpeechLang struct {
+	Lang string `json:"lang"`
+}
+
+type SpeechSupport struct {
+	Available bool `json:"available"`
+	NeedsData bool `json:"needs_data"`
+}
+
+type SpeechText struct {
+	Text  string  `json:"text"`
+	Lang  string  `json:"lang"`
+	Rate  float64 `json:"rate"`
+	Pitch float64 `json:"pitch"`
 }
 
 type TreeFile struct {
@@ -628,6 +660,74 @@ func (audioPlugin) MusicStop(ctx context.Context, req *Empty) (*Empty, error) {
 func (audioPlugin) MusicVolume(ctx context.Context, req *AudioVolume) (*Empty, error) {
 	out := new(Empty)
 	if err := native.Call(ctx, "audio", "musicVolume", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Recorder recorderPlugin
+
+type recorderPlugin struct{}
+
+// Asks for the microphone on first use. Rejects busy while a recording runs, denied when the user refuses, unavailable when the app does not declare RECORD_AUDIO.
+func (recorderPlugin) Start(ctx context.Context, req *RecorderStart) (*RecorderStatus, error) {
+	out := new(RecorderStatus)
+	if err := native.Call(ctx, "recorder", "start", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rejects not_found when nothing was recorded since the last Stop or Cancel.
+func (recorderPlugin) Stop(ctx context.Context, req *Empty) (*Recording, error) {
+	out := new(Recording)
+	if err := native.Call(ctx, "recorder", "stop", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Drops the recording; nothing recording is not an error.
+func (recorderPlugin) Cancel(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "recorder", "cancel", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (recorderPlugin) Status(ctx context.Context, req *Empty) (*RecorderStatus, error) {
+	out := new(RecorderStatus)
+	if err := native.Call(ctx, "recorder", "status", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Speech speechPlugin
+
+type speechPlugin struct{}
+
+// Resolves once the text has been read. Rejects canceled when Stop or a later Speak cuts it in, unsupported when no installed voice reads lang, unavailable when the device has no engine.
+func (speechPlugin) Speak(ctx context.Context, req *SpeechText) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "speech", "speak", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (speechPlugin) Stop(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "speech", "stop", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (speechPlugin) Available(ctx context.Context, req *SpeechLang) (*SpeechSupport, error) {
+	out := new(SpeechSupport)
+	if err := native.Call(ctx, "speech", "available", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil
