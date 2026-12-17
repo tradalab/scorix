@@ -38,13 +38,61 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 $(go list ./... | grep -v internal/driver/webview2) 2>&1 | tee race.log
+          (cd auth && go test -race -count=1 ./...) 2>&1 | tee -a race.log
       - name: race results as annotations
         if: always()
         shell: bash
         run: .github/scripts/go-test-annotations.sh race.log "race"
 
+  # Service containers run only on Linux runners, so the auth module races against
+  # Postgres here; the Windows race job above has no database.
+  race-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      SCORIX_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: race with Postgres (bus, advisory locks, pending, job claims, outbox, migrations)
+        shell: bash
+        run: |
+          set -o pipefail
+          (cd auth && go test -race -count=1 -p 1 ./...) 2>&1 | tee race.log
+      - name: race results as annotations
+        if: always()
+        shell: bash
+        run: .github/scripts/go-test-annotations.sh race.log "race-postgres"
+
   modules:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      SCORIX_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -56,7 +104,7 @@ jobs:
         run: |
           for m in $(git ls-files '*/go.mod' | xargs -n1 dirname); do
             echo "== $m"
-            (cd "$m" && go vet ./... && go test -count=1 ./...) || exit 1
+            (cd "$m" && go vet ./... && go test -count=1 -p 1 ./...) || exit 1
           done
 
   lint:

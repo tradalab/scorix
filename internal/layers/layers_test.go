@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -34,6 +35,7 @@ var tiers = map[string]int{
 	"observe":            base,
 	"internal/ze":        base,
 	"internal/confvalue": base,
+	"internal/atdevice":  base,
 
 	"config": kernel,
 	"conf":   kernel,
@@ -46,6 +48,13 @@ var tiers = map[string]int{
 	"data/migratetest":      library,
 	"redact":                library,
 	"oidc":                  library,
+	"workload":              library,
+	"txtoken":               library,
+	"pat":                   library,
+	"webhook":               library,
+	"authzen":               library,
+	"authz/...":             library,
+	"oauth":                 library,
 	"internal/redactpb":     library,
 	"secrets":               library,
 	"proc":                  library,
@@ -60,11 +69,22 @@ var tiers = map[string]int{
 	"internal/nativeclip":   library,
 	"internal/ico":          library,
 	"internal/origin":       library,
+	"singleinstance":        library,
 	"internal/deeplink":     library,
 	"internal/appimage":     library,
 	"internal/desktopentry": library,
 	"internal/devctl":       library,
 	"internal/mac":          library,
+	"webtoken":              library,
+	"webreq":                library,
+	"internal/apptest":      library,
+
+	"auth/authpb":           library,
+	"auth/authz/local":      library,
+	"auth/identity/...":     library,
+	"auth/internal/dbtest":  library,
+	"auth/internal/web":     library,
+	"auth/internal/webauth": library,
 
 	"internal/ipc":     transport,
 	"transport/...":    transport,
@@ -73,6 +93,7 @@ var tiers = map[string]int{
 	"module/...": plugin,
 
 	"app":                 host,
+	"auth":                host,
 	"server":              host,
 	"server/servertest":   host,
 	"worker":              host,
@@ -87,18 +108,6 @@ var tiers = map[string]int{
 	"internal/e2e":          tool,
 	"internal/layers":       tool,
 	"mobile/...":            tool,
-	"internal/atdevice":     base,
-	"workload":              library,
-	"txtoken":               library,
-	"pat":                   library,
-	"webhook":               library,
-	"authzen":               library,
-	"authz/...":             library,
-	"oauth":                 library,
-	"singleinstance":        library,
-	"webtoken":              library,
-	"webreq":                library,
-	"internal/apptest":      library,
 }
 
 func tierOf(pkg string) (int, []string) {
@@ -120,6 +129,8 @@ func tierOf(pkg string) (int, []string) {
 
 type graph map[string][]string
 
+var nested = []string{"auth"}
+
 var targets = []string{"linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64", "android/arm64", "android/amd64"}
 
 func load(t *testing.T) graph {
@@ -136,7 +147,7 @@ func load(t *testing.T) graph {
 		if path != dir && strings.HasPrefix(d.Name(), ".") {
 			return filepath.SkipDir
 		}
-		if _, err := os.Stat(filepath.Join(path, "go.mod")); path != dir && err == nil {
+		if _, err := os.Stat(filepath.Join(path, "go.mod")); path != dir && err == nil && !slices.Contains(nested, d.Name()) {
 			return filepath.SkipDir
 		}
 		rel, err := filepath.Rel(dir, path)
@@ -247,6 +258,73 @@ func TestTheCloudSidePullsInNoGUI(t *testing.T) {
 				if pkg == ui || strings.HasPrefix(pkg, ui+"/") {
 					t.Errorf("%s depends on %s, which only a UI host may carry", root, pkg)
 				}
+			}
+		}
+	}
+}
+
+func TestIdentityPullsInNoAuthz(t *testing.T) {
+	g := load(t)
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(pkg string) {
+		if seen[pkg] {
+			return
+		}
+		seen[pkg] = true
+		for _, dep := range g[pkg] {
+			walk(dep)
+		}
+	}
+	walk("auth/identity")
+	for pkg := range seen {
+		if pkg == "authz" || strings.HasPrefix(pkg, "authz/") {
+			t.Errorf("auth/identity depends on %s; authorization sits above identity", pkg)
+		}
+	}
+}
+
+func TestTheSQLModulePullsInNoIdentityAuthzOrWebAuthn(t *testing.T) {
+	g := load(t)
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(pkg string) {
+		if seen[pkg] {
+			return
+		}
+		seen[pkg] = true
+		for _, dep := range g[pkg] {
+			walk(dep)
+		}
+	}
+	walk("module/sqlx")
+	for pkg := range seen {
+		for _, banned := range []string{"auth", "authz"} {
+			if pkg == banned || strings.HasPrefix(pkg, banned+"/") {
+				t.Errorf("module/sqlx depends on %s; an app wires identity through auth.Options.Store", pkg)
+			}
+		}
+	}
+}
+
+func TestTheAppPullsInNoAuthModule(t *testing.T) {
+	g := load(t)
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(pkg string) {
+		if seen[pkg] {
+			return
+		}
+		seen[pkg] = true
+		for _, dep := range g[pkg] {
+			walk(dep)
+		}
+	}
+	walk("app")
+	for pkg := range seen {
+		for _, banned := range []string{"auth"} {
+			if pkg == banned || strings.HasPrefix(pkg, banned+"/") {
+				t.Errorf("app depends on %s; the auth module plugs in through app.Auth and must stay optional", pkg)
 			}
 		}
 	}

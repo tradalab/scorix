@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="{{.T.Lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}{{with .Brand.Title}} - {{.}}{{end}}</title><style>{{.Style}}</style></head>
+<body><main>{{if or .Brand.LogoURL .Brand.Title}}<header class="brand">{{with .Brand.LogoURL}}<img src="{{.}}" alt="" height="32">{{end}}{{with .Brand.Title}}<span>{{.}}</span>{{end}}</header>
+{{end}}<h1>{{.Title}}</h1>
+{{with .Error}}<p class="err" role="alert">{{.}}</p>{{end}}
+{{with .Intro}}<p>{{.}}</p>{{end}}
+{{with .QR}}<img class="qr" src="{{.}}" alt="{{$.T.Get "qr_alt"}}" width="220" height="220">{{end}}
+{{if .Lines}}<pre>{{range .Lines}}{{.}}
+{{end}}</pre>{{end}}
+{{if .Action}}<form method="post" action="{{.Action}}">
+{{range .Fields}}<label>{{.Label}}<input name="{{.Name}}" type="{{.Type}}" autocomplete="{{.Auto}}"{{with .Value}} value="{{.}}"{{end}}{{if .Required}} required{{end}}{{if .Focus}} autofocus{{end}}{{with .Min}} minlength="{{.}}"{{end}}></label>
+{{end}}{{with .Hint}}<p class="hint">{{.}}</p>
+{{end}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}{{if .Token}}<input type="hidden" name="token" id="token">{{end}}
+<button>{{.Submit}}</button></form>
+{{end}}{{if .Magic}}<form method="post" action="{{.Prefix}}/magic" id="magic-link" hidden><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Next}}"><input type="hidden" name="token" id="magic-token">
+<button>{{.T.Get "sign_in"}}</button></form>
+{{end}}{{with .Passkey}}{{if $.Action}}<p class="or">{{$.T.Get "or"}}</p>
+{{end}}{{if .Named}}<label>{{.NameLabel}}<input id="passkey-label" type="text" autocomplete="off"></label>
+{{end}}<button type="button" id="passkey" data-begin="{{.Begin}}" data-finish="{{.Finish}}" data-csrf="{{$.CSRF}}" data-next="{{$.Next}}" data-unsupported="{{.Unsupported}}" data-cancelled="{{.Cancelled}}">{{.Label}}</button>
+<p class="err" id="passkey-error" role="alert" hidden></p>
+{{end}}{{with .Continue}}<a class="btn" href="{{.URL}}">{{.Label}}</a>
+{{end}}{{if .Providers}}{{if or .Action .Passkey}}<p class="or">{{.T.Get "or"}}</p>
+{{end}}{{range .Providers}}<a class="btn" href="{{.URL}}">{{.Label}}</a>
+{{end}}{{end}}{{range .Links}}<a class="link" href="{{.URL}}">{{.Label}}</a>
+{{end}}</main>{{if .Token}}<script>{{.Script}}</script>{{end}}{{if or .Passkey .Magic}}<script src="{{.Prefix}}/page.js" defer></script>{{end}}</body></html>

@@ -1,0 +1,977 @@
+syntax = "proto3";
+
+package scorix.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "scorix/v1/annotations.proto";
+
+option go_package = "github.com/tradalab/scorix/auth/authpb";
+
+// AuthService is the user directory of a scorix app, served as the sys:auth:* commands. A call
+// naming a scorix.* permission needs a role holding it; the built-in admin role holds them all.
+// Giving or taking a role needs every permission the role holds, and only a holder of the
+// superuser role gives or takes that one.
+service AuthService {
+  // ListUsers is sys:auth:users:list: one page of users sorted by login.
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // GetUser is sys:auth:users:get, by id or by login.
+  rpc GetUser(GetUserRequest) returns (AuthUser) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // InviteUser is sys:auth:users:invite: a single-use link, valid 72 hours, that lets its
+  // holder create the account.
+  rpc InviteUser(InviteUserRequest) returns (InviteUserResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // CreateUser is sys:auth:users:create: a local account with a password set by the admin.
+  rpc CreateUser(CreateUserRequest) returns (AuthUser) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // UpdateUser is sys:auth:users:update: only the fields present change.
+  rpc UpdateUser(UpdateUserRequest) returns (AuthUser) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // DisableUser is sys:auth:users:disable: a disabled user cannot sign in and every session
+  // of theirs ends.
+  rpc DisableUser(DisableUserRequest) returns (AuthUser) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // DeleteUser is sys:auth:users:delete.
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ResetPassword is sys:auth:users:resetPassword: the user must choose a new password at the
+  // next sign-in, and every session of theirs ends.
+  rpc ResetPassword(ResetPasswordRequest) returns (ResetPasswordResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // LinkUser is sys:auth:users:link: ties a sign-in source subject, such as an OIDC issuer's
+  // sub, to an existing user. Nothing links on its own.
+  rpc LinkUser(LinkUserRequest) returns (AuthUser) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ChangeMyPassword is sys:auth:me:password: the caller's own password. Every other session
+  // of the caller ends.
+  rpc ChangeMyPassword(ChangeMyPasswordRequest) returns (ChangeMyPasswordResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // ExportUser is sys:auth:users:export: everything kept about one user, for a data request.
+  rpc ExportUser(ExportUserRequest) returns (ExportUserResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ListUserTokens is sys:auth:users:tokens: the access tokens of any user.
+  rpc ListUserTokens(ListUserTokensRequest) returns (ListTokensResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // ListUserSessions is sys:auth:users:sessions: the live web sessions of any user, oldest first.
+  rpc ListUserSessions(ListUserSessionsRequest) returns (ListUserSessionsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.sessions.revoke"};
+  }
+  // RevokeUserSessions is sys:auth:users:revokeSessions: ends the one session handle names, or
+  // every session of the user when handle is empty. An unknown handle is not_found.
+  rpc RevokeUserSessions(RevokeUserSessionsRequest) returns (RevokeUserSessionsResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.sessions.revoke", audit: true, max_age: "15m"};
+  }
+  // ListTeams is sys:auth:teams:list: one page of teams sorted by name.
+  rpc ListTeams(ListTeamsRequest) returns (ListTeamsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // CreateTeam is sys:auth:teams:create.
+  rpc CreateTeam(CreateTeamRequest) returns (Team) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // DeleteTeam is sys:auth:teams:delete: its members and role bindings go with it.
+  rpc DeleteTeam(DeleteTeamRequest) returns (DeleteTeamResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // ListTeamMembers is sys:auth:teams:members: one page of a team's members by user id.
+  rpc ListTeamMembers(ListTeamMembersRequest) returns (ListTeamMembersResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // AddTeamMember is sys:auth:teams:addMember: a manual member, which no groups claim removes.
+  rpc AddTeamMember(TeamMemberRequest) returns (TeamMemberResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // RemoveTeamMember is sys:auth:teams:removeMember.
+  rpc RemoveTeamMember(TeamMemberRequest) returns (TeamMemberResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // ListRoles is sys:auth:roles:list: the roles the app declares and what each grants.
+  rpc ListRoles(ListRolesRequest) returns (ListRolesResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // ListBindings is sys:auth:bindings:list: the roles one user or team holds everywhere.
+  rpc ListBindings(ListBindingsRequest) returns (ListBindingsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // GrantBinding is sys:auth:bindings:grant: a role everywhere for a user or a team.
+  rpc GrantBinding(RoleBinding) returns (BindingResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // RevokeBinding is sys:auth:bindings:revoke.
+  rpc RevokeBinding(RoleBinding) returns (BindingResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // ListGrants is sys:auth:grants:list: one page of resource grants. With Authz.SharePermission
+  // set, a caller holding it on one resource lists that resource's grants without
+  // scorix.roles.grant, naming the resource in resource_type and resource_id.
+  rpc ListGrants(ListGrantsRequest) returns (ListGrantsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // GrantResource is sys:auth:grants:grant: a role on one resource, or on every resource of a
+  // type with resource_id "*". It is unimplemented when the engine keeps no grants. A sharer
+  // (Authz.SharePermission on the resource) grants only Authz.ShareableRoles on that resource.
+  rpc GrantResource(ResourceGrant) returns (GrantResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // RevokeResource is sys:auth:grants:revoke, open to a sharer as GrantResource is.
+  rpc RevokeResource(ResourceGrant) returns (GrantResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.roles.grant", audit: true, max_age: "15m"};
+  }
+  // ListAudit is sys:auth:audit:list: one page of audited calls, newest first.
+  rpc ListAudit(ListAuditRequest) returns (ListAuditResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.audit.read"};
+  }
+  // ExportAudit is sys:auth:audit:export: every matching record as JSON Lines.
+  rpc ExportAudit(ListAuditRequest) returns (ExportAuditResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.audit.read", audit: true};
+  }
+  // ListTokens is sys:auth:tokens:list: the caller's own access tokens, never their text.
+  rpc ListTokens(ListTokensRequest) returns (ListTokensResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.tokens.own"};
+  }
+  // CreateToken is sys:auth:tokens:create: the token text is in this reply and nowhere else.
+  rpc CreateToken(CreateTokenRequest) returns (CreateTokenResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.tokens.own", audit: true, max_age: "5m"};
+  }
+  // TokenPolicy is sys:auth:tokens:policy: the limits a new access token must keep.
+  rpc TokenPolicy(TokenPolicyRequest) returns (TokenPolicyResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.tokens.own"};
+  }
+  // RevokeToken is sys:auth:tokens:revoke: one of the caller's own tokens.
+  rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.tokens.own", audit: true};
+  }
+  // MFAStatus is sys:auth:me:mfa:status.
+  rpc MFAStatus(MFAStatusRequest) returns (MFAStatusResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+  // EnrollMFA is sys:auth:me:mfa:enroll: a new authenticator app secret, kept on the server
+  // until ConfirmMFA proves the app holds it.
+  rpc EnrollMFA(EnrollMFARequest) returns (EnrollMFAResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // ConfirmMFA is sys:auth:me:mfa:confirm: turns the factor on and returns recovery codes once.
+  rpc ConfirmMFA(ConfirmMFARequest) returns (RecoveryCodesResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // DisableMFA is sys:auth:me:mfa:disable: drops the caller's factors and recovery codes.
+  rpc DisableMFA(DisableMFARequest) returns (DisableMFAResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, audit: true, max_age: "5m"};
+  }
+  // NewRecoveryCodes is sys:auth:me:mfa:recoveryCodes: replaces every recovery code.
+  rpc NewRecoveryCodes(NewRecoveryCodesRequest) returns (RecoveryCodesResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // ListPasskeys is sys:auth:me:passkeys:list: the caller's passkeys, oldest first.
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+  // BeginPasskey is sys:auth:me:passkeys:begin: options for navigator.credentials.create, bound
+  // to the calling web session for 5 minutes and answered once by FinishPasskey.
+  rpc BeginPasskey(BeginPasskeyRequest) returns (BeginPasskeyResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // FinishPasskey is sys:auth:me:passkeys:finish: stores the new passkey and ends the caller's
+  // other sessions.
+  rpc FinishPasskey(FinishPasskeyRequest) returns (Passkey) {
+    option (scorix.v1.rpc) = {effect: MUTATING, audit: true, max_age: "5m"};
+  }
+  // RenamePasskey is sys:auth:me:passkeys:rename.
+  rpc RenamePasskey(RenamePasskeyRequest) returns (Passkey) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, audit: true, max_age: "5m"};
+  }
+  // DeletePasskey is sys:auth:me:passkeys:delete: drops one passkey and ends the caller's other
+  // sessions.
+  rpc DeletePasskey(DeletePasskeyRequest) returns (DeletePasskeyResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, audit: true, max_age: "5m"};
+  }
+  // SearchDirectory is sys:auth:directory:search: enabled users and teams whose login, email or
+  // name starts with query, for a sharing dialog.
+  rpc SearchDirectory(SearchDirectoryRequest) returns (SearchDirectoryResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.directory.read"};
+  }
+  // GetMyProfile is sys:auth:me:profile:get: the caller's own profile, as OIDC Core 5.1 names it.
+  rpc GetMyProfile(GetMyProfileRequest) returns (AuthProfile) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+  // UpdateMyProfile is sys:auth:me:profile:update: a local user changes their name, email, locale
+  // or zoneinfo. A new email is not verified, and the old address is told. A user from an
+  // OpenID Provider is refused: the provider's claims win at each sign-in.
+  rpc UpdateMyProfile(UpdateMyProfileRequest) returns (AuthProfile) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, audit: true, max_age: "5m"};
+  }
+  // ListUserSignIns is sys:auth:users:signins: the sign-in attempts of any user, newest first.
+  rpc ListUserSignIns(ListUserSignInsRequest) returns (ListSignInsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // ListMySignIns is sys:auth:me:signins: the caller's own sign-in attempts, newest first.
+  rpc ListMySignIns(ListMySignInsRequest) returns (ListSignInsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+  // ResetUserMFA is sys:auth:users:resetMfa: removes the user's second factors, recovery codes
+  // and passkeys, and ends every session of theirs.
+  rpc ResetUserMFA(ResetUserMFARequest) returns (ResetUserMFAResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ClearUserThrottle is sys:auth:users:clearThrottle: forgets the failed attempts counted
+  // against the user, so they may sign in again at once.
+  rpc ClearUserThrottle(ClearUserThrottleRequest) returns (ClearUserThrottleResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // Explain is sys:auth:explain: whether a user or a team holds a permission, on a resource when
+  // one is named, and why: the role, where it was granted and through which team, as the
+  // engine's AuthZEN decision context says. Never from the cache.
+  rpc Explain(ExplainRequest) returns (ExplainResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.roles.grant"};
+  }
+  // RevokeUserTokens is sys:auth:users:tokens:revoke: one access token of any user, or every
+  // token of theirs with all.
+  rpc RevokeUserTokens(RevokeUserTokensRequest) returns (RevokeUserTokensResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // CreateUserToken is sys:auth:users:tokens:create: an access token for a service account,
+  // capped by SCORIX_TOKEN_MAX_DAYS. The token text is in this reply and nowhere else.
+  rpc CreateUserToken(CreateUserTokenRequest) returns (CreateTokenResponse) {
+    option (scorix.v1.rpc) = {effect: MUTATING, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ListBlockedSignIns is sys:auth:users:blocked: one page of the sign-in source subjects of
+  // deleted users, by source and subject, which never make a new account until unblocked.
+  rpc ListBlockedSignIns(ListBlockedSignInsRequest) returns (ListBlockedSignInsResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // UnblockSignIn is sys:auth:users:unblock: lets a blocked source subject sign in, and be made
+  // again, once more.
+  rpc UnblockSignIn(UnblockSignInRequest) returns (UnblockSignInResponse) {
+    option (scorix.v1.rpc) = {effect: IDEMPOTENT, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+  // ListInvites is sys:auth:invites:list: one page of the invites not yet used or expired, by id.
+  rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY, permission: "scorix.users.manage"};
+  }
+  // RevokeInvite is sys:auth:invites:revoke: its link stops working.
+  rpc RevokeInvite(RevokeInviteRequest) returns (RevokeInviteResponse) {
+    option (scorix.v1.rpc) = {effect: DESTRUCTIVE, permission: "scorix.users.manage", audit: true, max_age: "15m"};
+  }
+}
+
+// AuthUser is one account as an administrator sees it.
+message AuthUser {
+  string id = 1;
+  string login = 2 [(scorix.v1.field) = {class: PII}];
+  string name = 3 [(scorix.v1.field) = {class: PII}];
+  string email = 4 [(scorix.v1.field) = {class: PII}];
+  // kind is "person" or "service".
+  string kind = 5;
+  bool disabled = 6;
+  bool must_change = 7;
+  // source is where the account was made: "local", "oidc:<issuer>", "proxy" or "htpasswd".
+  string source = 8;
+  repeated string roles = 9;
+  google.protobuf.Timestamp created = 10;
+  google.protobuf.Timestamp updated = 11;
+  bool email_verified = 12;
+  // locale is a BCP 47 tag, as en-US.
+  string locale = 13;
+  // zoneinfo is an IANA time zone, as Europe/Paris.
+  string zoneinfo = 14;
+  // last_sign_in is unset until the first sign-in.
+  google.protobuf.Timestamp last_sign_in = 15;
+  // expires_at, when set, is when the account stops signing in and is disabled.
+  google.protobuf.Timestamp expires_at = 16;
+  // mfa is whether the user has an authenticator app (TOTP) enrolled.
+  bool mfa = 17;
+  // passkeys is how many passkeys the user has registered.
+  int32 passkeys = 18;
+  // owner_id and owner_login name who created a service account; empty for a person or an unknown
+  // creator, and owner_login is empty when that user is gone.
+  string owner_id = 19;
+  string owner_login = 20 [(scorix.v1.field) = {class: PII}];
+  // pending is an account an identity provider made in approval mode, disabled until an
+  // administrator enables it; enabling clears it.
+  bool pending = 21;
+}
+
+message ListUsersRequest {
+  // prefix matches the start of login or email.
+  string prefix = 1;
+  // disabled, when set, keeps only users in that state.
+  optional bool disabled = 2;
+  // cursor is a previous response's next_cursor; empty is the first page.
+  string cursor = 3;
+  // limit is the page size: 0 is 50, and it is capped at 500.
+  int32 limit = 4;
+}
+
+message ListUsersResponse {
+  repeated AuthUser users = 1;
+  // next_cursor is empty on the last page.
+  string next_cursor = 2;
+}
+
+message GetUserRequest {
+  string id = 1;
+  string login = 2 [(scorix.v1.field) = {class: PII}];
+}
+
+message InviteUserRequest {
+  string login = 1 [(scorix.v1.field) = {class: PII}];
+  repeated string roles = 2;
+}
+
+message InviteUserResponse {
+  // link is "/auth/invite#<token>"; the token rides in the fragment, which no server logs.
+  string link = 1 [(scorix.v1.field) = {class: SECRET}];
+  google.protobuf.Timestamp expires = 2;
+}
+
+message CreateUserRequest {
+  string login = 1 [(scorix.v1.field) = {class: PII}];
+  string name = 2 [(scorix.v1.field) = {class: PII}];
+  string email = 3 [(scorix.v1.field) = {class: PII}];
+  string password = 4 [(scorix.v1.field) = {class: SECRET, write_only: true}];
+  repeated string roles = 5;
+  // must_change makes the user choose a new password at the first sign-in.
+  bool must_change = 6;
+  // kind is "person", the default, or "service": an account with no password and no session
+  // that signs in only with access tokens.
+  string kind = 7;
+  // expires_at, when set, is when the account stops signing in and is disabled.
+  google.protobuf.Timestamp expires_at = 8;
+}
+
+// RoleList is a list of roles that can be told apart from no list at all.
+message RoleList {
+  repeated string roles = 1;
+}
+
+message UpdateUserRequest {
+  string id = 1;
+  optional string login = 2 [(scorix.v1.field) = {class: PII}];
+  optional string name = 3 [(scorix.v1.field) = {class: PII}];
+  optional string email = 4 [(scorix.v1.field) = {class: PII}];
+  // roles, when present, replaces the user's roles and ends their sessions.
+  RoleList roles = 5;
+  // must_change, when present, makes the user choose a new password at the next sign-in.
+  optional bool must_change = 6;
+  // expires_at, when present, is when the account stops signing in and is disabled.
+  google.protobuf.Timestamp expires_at = 7;
+  // no_expiry removes expires_at.
+  bool no_expiry = 8;
+}
+
+message DisableUserRequest {
+  string id = 1;
+  // disabled false enables the user again; unset disables.
+  optional bool disabled = 2;
+}
+
+message DeleteUserRequest {
+  string id = 1;
+}
+
+message DeleteUserResponse {}
+
+message ResetPasswordRequest {
+  string id = 1;
+  // password is the temporary one; empty makes the server generate one.
+  string password = 2 [(scorix.v1.field) = {class: SECRET, write_only: true}];
+  // keep_tokens keeps the user's access tokens, which are revoked by default.
+  bool keep_tokens = 3;
+}
+
+message ResetPasswordResponse {
+  // password is the generated temporary password, shown once; empty when the caller chose it.
+  string password = 1 [(scorix.v1.field) = {class: SECRET}];
+  // revoked_tokens is how many access tokens of the user were revoked.
+  int32 revoked_tokens = 2;
+}
+
+message LinkUserRequest {
+  string id = 1;
+  // source is "oidc:<issuer>" or another sign-in source.
+  string source = 2;
+  string subject = 3 [(scorix.v1.field) = {class: PII}];
+  // unlink removes the link instead.
+  bool unlink = 4;
+}
+
+message ChangeMyPasswordRequest {
+  string current = 1 [(scorix.v1.field) = {class: SECRET, write_only: true}];
+  string password = 2 [(scorix.v1.field) = {class: SECRET, write_only: true}];
+}
+
+message ChangeMyPasswordResponse {}
+
+message ExportUserRequest {
+  string id = 1;
+}
+
+// ExportUserResponse is everything kept about one user but secrets and hashes.
+message ExportUserResponse {
+  AuthUser user = 1;
+  repeated Team teams = 2;
+  repeated RoleBinding bindings = 3;
+  repeated ResourceGrant grants = 4;
+  repeated AccessToken tokens = 5;
+  repeated AuditEntry audit = 6;
+  bool mfa = 7;
+}
+
+message Team {
+  string id = 1;
+  string name = 2;
+  // source is "manual", made by an admin, or "claim", made from a sign-in's groups claim.
+  string source = 3;
+  // issuer is the OpenID Provider a claim team's groups come from, so the same group at two
+  // providers is two teams; empty for a manual team and a claim team not yet tagged.
+  string issuer = 4;
+}
+
+message ListTeamsRequest {
+  string cursor = 1;
+  // limit is the page size: 0 is 50, and it is capped at 500.
+  int32 limit = 2;
+}
+
+message ListTeamsResponse {
+  repeated Team teams = 1;
+  string next_cursor = 2;
+}
+
+message CreateTeamRequest {
+  string name = 1;
+}
+
+message DeleteTeamRequest {
+  string id = 1;
+}
+
+message DeleteTeamResponse {}
+
+message TeamMember {
+  string user_id = 1;
+  // source is "manual" or "claim".
+  string source = 2;
+}
+
+message ListTeamMembersRequest {
+  string team_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
+}
+
+message ListTeamMembersResponse {
+  repeated TeamMember members = 1;
+  string next_cursor = 2;
+}
+
+message TeamMemberRequest {
+  string team_id = 1;
+  string user_id = 2;
+}
+
+message TeamMemberResponse {}
+
+message AuthRole {
+  string name = 1;
+  repeated string permissions = 2;
+  string description = 3;
+}
+
+message ListRolesRequest {}
+
+message ListRolesResponse {
+  repeated AuthRole roles = 1;
+  // superuser is the role that passes every check, empty for none.
+  string superuser = 2;
+}
+
+// RoleBinding gives role to a user or a team everywhere.
+message RoleBinding {
+  // subject_kind is "user" or "team".
+  string subject_kind = 1;
+  string subject_id = 2;
+  string role = 3;
+  // expires_at, when set, is when the binding stops counting; granting again sets it anew.
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message ListBindingsRequest {
+  string subject_kind = 1;
+  string subject_id = 2;
+  string cursor = 3;
+  int32 limit = 4;
+}
+
+message ListBindingsResponse {
+  repeated RoleBinding bindings = 1;
+  string next_cursor = 2;
+}
+
+message BindingResponse {}
+
+// ResourceGrant gives role to a user or a team on one resource, or on every resource of
+// resource_type when resource_id is "*".
+message ResourceGrant {
+  string subject_kind = 1;
+  string subject_id = 2;
+  string role = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+  // expires_at, when set, is when the grant stops counting; granting again sets it anew. An
+  // engine that cannot let a grant expire refuses it.
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message ListGrantsRequest {
+  string subject_kind = 1;
+  string subject_id = 2;
+  string role = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+  string cursor = 6;
+  // limit is the page size: 0 is 100, and it is capped at 1000.
+  int32 limit = 7;
+}
+
+message ListGrantsResponse {
+  repeated ResourceGrant grants = 1;
+  string next_cursor = 2;
+}
+
+message GrantResponse {}
+
+// AuditEntry is one audited call.
+message AuditEntry {
+  string id = 1;
+  google.protobuf.Timestamp at = 2;
+  string actor_kind = 3;
+  string actor_id = 4;
+  repeated string act = 5;
+  string via = 6;
+  string procedure = 7;
+  string resource_type = 8;
+  string resource_id = 9;
+  // decision is allow, deny, superuser, or empty when the call failed for another reason.
+  string decision = 10;
+  int64 duration_ms = 11;
+  string error_code = 12;
+  // request is the call's request as JSON, PII masked and secrets cleared.
+  string request = 13;
+  // actor_login and actor_name are the actor's when the record was written, kept after the
+  // user is renamed or deleted.
+  string actor_login = 14 [(scorix.v1.field) = {class: PII}];
+  string actor_name = 15 [(scorix.v1.field) = {class: PII}];
+  // client_ip is the caller's address as web mode believed it, behind trusted proxies only.
+  string client_ip = 16 [(scorix.v1.field) = {class: PII}];
+  // user_agent is the caller's, cut to 256 bytes.
+  string user_agent = 17;
+  // credential is "session:<handle>" or "token:<id>", never the secret.
+  string credential = 18;
+  // target_kind and target_id name whom the call acted on, such as "user"; target_login is that
+  // user's login when the record was written.
+  string target_kind = 19;
+  string target_id = 20;
+  string target_login = 21 [(scorix.v1.field) = {class: PII}];
+}
+
+// ListAuditRequest filters by each field set; since is inclusive and until exclusive.
+message ListAuditRequest {
+  string actor_kind = 1;
+  string actor_id = 2;
+  string procedure = 3;
+  string resource_type = 4;
+  string resource_id = 5;
+  google.protobuf.Timestamp since = 6;
+  google.protobuf.Timestamp until = 7;
+  string cursor = 8;
+  // limit is the page size: 0 is 50, and it is capped at 500.
+  int32 limit = 9;
+  // actor_login keeps the records of the user who has that login now, and those whose actor had
+  // it when written.
+  string actor_login = 10 [(scorix.v1.field) = {class: PII}];
+  string client_ip = 11 [(scorix.v1.field) = {class: PII}];
+  string credential = 12;
+  string target_kind = 13;
+  string target_id = 14;
+  // target_login keeps the records whose target had that login when written, and those whose
+  // target is the user who has it now.
+  string target_login = 15 [(scorix.v1.field) = {class: PII}];
+}
+
+message ListAuditResponse {
+  repeated AuditEntry entries = 1;
+  string next_cursor = 2;
+}
+
+message ExportAuditResponse {
+  // jsonl is one JSON object per line, newest first.
+  string jsonl = 1;
+}
+
+// AccessToken is a token as its owner sees it later: never its text.
+message AccessToken {
+  // id is the SHA-256 of the token in hex, which revokes it.
+  string id = 1;
+  string user_id = 2;
+  string name = 3;
+  // abilities are the permissions it may use, "*" for all its owner holds at the time.
+  repeated string abilities = 4;
+  google.protobuf.Timestamp expires = 5;
+  google.protobuf.Timestamp last_used = 6;
+  google.protobuf.Timestamp created = 7;
+}
+
+message ListTokensRequest {
+  string cursor = 1;
+  int32 limit = 2;
+}
+
+message ListUserTokensRequest {
+  string user_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
+}
+
+message ListTokensResponse {
+  repeated AccessToken tokens = 1;
+  string next_cursor = 2;
+}
+
+// WebSession is one live web session; handle names it without being the cookie secret.
+message WebSession {
+  string handle = 1;
+  google.protobuf.Timestamp created = 2;
+  google.protobuf.Timestamp seen = 3;
+  google.protobuf.Timestamp expires = 4;
+  string ip = 5 [(scorix.v1.field) = {class: PII}];
+  string user_agent = 6;
+  // current is true for the session making this call.
+  bool current = 7;
+}
+
+message ListUserSessionsRequest {
+  string user_id = 1;
+}
+
+message ListUserSessionsResponse {
+  repeated WebSession sessions = 1;
+}
+
+message RevokeUserSessionsRequest {
+  string user_id = 1;
+  // handle, when empty, ends every session of the user.
+  string handle = 2;
+}
+
+message RevokeUserSessionsResponse {
+  int32 ended = 1;
+}
+
+message CreateTokenRequest {
+  string name = 1;
+  // abilities default to "*": what the owner holds at each use.
+  repeated string abilities = 2;
+  // expires, when set, is when the token stops working.
+  google.protobuf.Timestamp expires = 3;
+}
+
+message CreateTokenResponse {
+  // token is the text to send as "Authorization: Bearer <token>", shown only here.
+  string token = 1 [(scorix.v1.field) = {class: SECRET}];
+  AccessToken info = 2;
+}
+
+message TokenPolicyRequest {}
+
+message TokenPolicyResponse {
+  // max_days is SCORIX_TOKEN_MAX_DAYS: the longest a token lasts, and how long one without expires
+  // lasts; 0 lets a token never expire.
+  int32 max_days = 1;
+}
+
+message RevokeTokenRequest {
+  string id = 1;
+}
+
+message RevokeTokenResponse {}
+
+message MFAStatusRequest {}
+
+message MFAStatusResponse {
+  bool enrolled = 1;
+  google.protobuf.Timestamp created = 2;
+  int32 recovery_codes_left = 3;
+}
+
+message EnrollMFARequest {}
+
+message EnrollMFAResponse {
+  // uri is the otpauth:// key URI to show as a QR code.
+  string uri = 1 [(scorix.v1.field) = {class: SECRET}];
+  // secret is the same key in base32, for typing in by hand.
+  string secret = 2 [(scorix.v1.field) = {class: SECRET}];
+}
+
+message ConfirmMFARequest {
+  string code = 1 [(scorix.v1.field) = {class: SECRET, write_only: true}];
+}
+
+message RecoveryCodesResponse {
+  // codes each sign in once; they are shown only here.
+  repeated string codes = 1 [(scorix.v1.field) = {class: SECRET}];
+}
+
+message DisableMFARequest {}
+
+message DisableMFAResponse {}
+
+message NewRecoveryCodesRequest {}
+
+// Passkey is one WebAuthn credential of the caller; id is its credential id in base64url.
+message Passkey {
+  string id = 1;
+  string label = 2;
+  google.protobuf.Timestamp created = 3;
+  // last_used is unset until the passkey first signs in.
+  google.protobuf.Timestamp last_used = 4;
+}
+
+message ListPasskeysRequest {}
+
+message ListPasskeysResponse {
+  repeated Passkey passkeys = 1;
+}
+
+message BeginPasskeyRequest {}
+
+message BeginPasskeyResponse {
+  // options is PublicKeyCredentialCreationOptionsJSON, without the publicKey wrapper.
+  google.protobuf.Struct options = 1;
+}
+
+message FinishPasskeyRequest {
+  string label = 1;
+  // credential is the RegistrationResponseJSON the browser returned.
+  google.protobuf.Struct credential = 2;
+}
+
+message RenamePasskeyRequest {
+  string id = 1;
+  string label = 2;
+}
+
+message DeletePasskeyRequest {
+  string id = 1;
+}
+
+message DeletePasskeyResponse {}
+
+message SearchDirectoryRequest {
+  // query is matched as a case-sensitive prefix; it may not be empty.
+  string query = 1;
+  // limit is 0 for 10, and it is capped at 20.
+  int32 limit = 2;
+}
+
+// DirectoryEntry is one user or team as a sharing dialog shows it, never with attributes.
+message DirectoryEntry {
+  // kind is user or team.
+  string kind = 1;
+  string id = 2;
+  // login is set for a user.
+  string login = 3;
+  // name is set for a team.
+  string name = 4;
+  string display_name = 5;
+  // email is set only when the query is a prefix of it.
+  string email = 6;
+}
+
+message SearchDirectoryResponse {
+  repeated DirectoryEntry entries = 1;
+}
+
+message GetMyProfileRequest {}
+
+// AuthProfile is the caller's profile. managed is true when an OpenID Provider keeps it.
+message AuthProfile {
+  string id = 1;
+  string login = 2 [(scorix.v1.field) = {class: PII}];
+  string name = 3 [(scorix.v1.field) = {class: PII}];
+  string email = 4 [(scorix.v1.field) = {class: PII}];
+  bool email_verified = 5;
+  string locale = 6;
+  string zoneinfo = 7;
+  string source = 8;
+  bool managed = 9;
+}
+
+message UpdateMyProfileRequest {
+  optional string name = 1 [(scorix.v1.field) = {class: PII}];
+  optional string email = 2 [(scorix.v1.field) = {class: PII}];
+  // locale is a BCP 47 tag; empty clears it.
+  optional string locale = 3;
+  // zoneinfo is an IANA time zone; empty clears it.
+  optional string zoneinfo = 4;
+}
+
+// SignIn is one sign-in attempt. result is "succeeded", "failed" or "throttled"; methods are
+// the amr values of a success; factor names the step that failed.
+message SignIn {
+  google.protobuf.Timestamp at = 1;
+  string result = 2;
+  string ip = 3 [(scorix.v1.field) = {class: PII}];
+  string user_agent = 4;
+  repeated string methods = 5;
+  string factor = 6;
+  string source = 7;
+}
+
+message ListUserSignInsRequest {
+  string user_id = 1;
+  string cursor = 2;
+  // limit is 0 for 50, and it is capped at 500.
+  int32 limit = 3;
+}
+
+message ListMySignInsRequest {
+  string cursor = 1;
+  int32 limit = 2;
+}
+
+message ListSignInsResponse {
+  repeated SignIn sign_ins = 1;
+  string next_cursor = 2;
+}
+
+message ResetUserMFARequest {
+  string user_id = 1;
+  // keep_tokens keeps the user's access tokens, which are revoked by default.
+  bool keep_tokens = 2;
+}
+
+message ResetUserMFAResponse {
+  // revoked_tokens is how many access tokens of the user were revoked.
+  int32 revoked_tokens = 1;
+}
+
+message ClearUserThrottleRequest {
+  string user_id = 1;
+}
+
+message ClearUserThrottleResponse {}
+
+message ExplainRequest {
+  // subject_kind is "user" or "team".
+  string subject_kind = 1;
+  string subject_id = 2;
+  string permission = 3;
+  // resource_type and resource_id name one resource; both empty asks about the permission
+  // everywhere.
+  string resource_type = 4;
+  string resource_id = 5;
+}
+
+message ExplainResponse {
+  bool allow = 1;
+  string reason = 2;
+  // context is how the engine reached the decision. authz/local sets role, scope (global,
+  // resource, ancestor or any), resource, team, team_name and expires_at; the superuser role
+  // sets superuser.
+  google.protobuf.Struct context = 3;
+  // reason_code is reason as a code a UI translates, filled by reason_params; empty when the
+  // engine gives only text. Codes: superuser, disabled, engine_error, inactive, no_role, role,
+  // no_global_role, role_on, no_grant. Params: permission, role, resource.
+  string reason_code = 4;
+  map<string, string> reason_params = 5;
+}
+
+message RevokeUserTokensRequest {
+  string user_id = 1;
+  // token_id is the token's id; empty needs all.
+  string token_id = 2;
+  // all revokes every token of the user.
+  bool all = 3;
+}
+
+message RevokeUserTokensResponse {
+  int32 revoked = 1;
+}
+
+message CreateUserTokenRequest {
+  // user_id names a service account; a person makes their own tokens with sys:auth:tokens:create.
+  string user_id = 1;
+  string name = 2;
+  // abilities default to "*": what the account holds at each use.
+  repeated string abilities = 3;
+  // expires, when set, is when the token stops working; SCORIX_TOKEN_MAX_DAYS may require it.
+  google.protobuf.Timestamp expires = 4;
+}
+
+// BlockedSignIn is the sign-in source subject of a deleted user.
+message BlockedSignIn {
+  // source is "oidc:<issuer>" or another sign-in source.
+  string source = 1;
+  string subject = 2 [(scorix.v1.field) = {class: PII}];
+  // user_id and login are those of the deleted user.
+  string user_id = 3;
+  string login = 4 [(scorix.v1.field) = {class: PII}];
+  google.protobuf.Timestamp deleted = 5;
+}
+
+message ListBlockedSignInsRequest {
+  string cursor = 1;
+  int32 limit = 2;
+}
+
+message ListBlockedSignInsResponse {
+  repeated BlockedSignIn blocked = 1;
+  string next_cursor = 2;
+}
+
+message UnblockSignInRequest {
+  string source = 1;
+  string subject = 2 [(scorix.v1.field) = {class: PII}];
+}
+
+message UnblockSignInResponse {}
+
+// PendingInvite is an invite not yet used or expired; never its token.
+message PendingInvite {
+  // id is the SHA-256 of the invite token in hex, which revokes it.
+  string id = 1;
+  string login = 2 [(scorix.v1.field) = {class: PII}];
+  repeated string roles = 3;
+  google.protobuf.Timestamp expires = 4;
+}
+
+message ListInvitesRequest {
+  string cursor = 1;
+  int32 limit = 2;
+}
+
+message ListInvitesResponse {
+  repeated PendingInvite invites = 1;
+  string next_cursor = 2;
+}
+
+message RevokeInviteRequest {
+  string id = 1;
+}
+
+message RevokeInviteResponse {}
