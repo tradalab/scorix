@@ -53,6 +53,9 @@ func New(db func() *sql.DB, dialect string) backend.Opener {
 		if raw == nil {
 			return backend.Backend{}, errNotOpen
 		}
+		if n := raw.Stats().MaxOpenConnections; kind == "postgres" && n > 0 && n < minPostgresConns {
+			return backend.Backend{}, fmt.Errorf("provider: Postgres needs %d connections or more, since a lock holds one while its work uses others; the pool allows %d (raise the sqlx max_open_conns)", minPostgresConns, n)
+		}
 		x := sqlx.NewDb(raw, kind)
 		mu.Lock()
 		defer mu.Unlock()
@@ -77,6 +80,8 @@ func New(db func() *sql.DB, dialect string) backend.Opener {
 		return b, nil
 	}
 }
+
+const minPostgresConns = 3
 
 func build(db *sqlx.DB, sealed *secrets.Store, release func()) backend.Backend {
 	users := sqlstore.NewUsers(db)

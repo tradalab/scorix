@@ -155,6 +155,21 @@ func TestSQLiteServesOnlyFromAOneConnectionPool(t *testing.T) {
 	}
 }
 
+func TestPostgresRefusesAPoolTooSmallToServeFrom(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://127.0.0.1:1/none?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, n := range []int{1, 2} {
+		db.SetMaxOpenConns(n)
+		_, err := New(func() *sql.DB { return db }, "postgres")(t.Context(), backend.OpenOptions{Serve: true})
+		if err == nil || !strings.Contains(err.Error(), "max_open_conns") {
+			t.Fatalf("a Postgres pool of %d: %v", n, err)
+		}
+	}
+}
+
 func TestOnPostgresTheOpenedStoreSharesABusAndHoldsThrottles(t *testing.T) {
 	dsn := os.Getenv("SCORIX_TEST_POSTGRES_DSN")
 	if dsn == "" {
