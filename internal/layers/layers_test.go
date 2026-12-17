@@ -88,6 +88,7 @@ var tiers = map[string]int{
 	"internal/e2e":          tool,
 	"internal/layers":       tool,
 	"mobile/...":            tool,
+	"webreq":                library,
 }
 
 func tierOf(pkg string) (int, []string) {
