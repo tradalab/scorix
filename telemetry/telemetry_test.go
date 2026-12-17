@@ -314,3 +314,21 @@ func TestAnAnonymousCallStartsItsOwnTraceLinkedToTheSentOneWithoutBaggage(t *tes
 	}
 	done(nil)
 }
+
+func TestObserveCountsAndGaugesBecomeOpenTelemetryInstruments(t *testing.T) {
+	r := newRig(t)
+	ctx := observe.WithMetrics(context.Background(), r.t.Metrics())
+	observe.Count(ctx, "scorix.authz.decisions", observe.Label{Key: "decision", Value: "deny"}, observe.Label{Key: "permission", Value: "doc.read"})
+	observe.Add(ctx, "scorix.authz.decisions", 2, observe.Label{Key: "decision", Value: "deny"}, observe.Label{Key: "permission", Value: "doc.read"})
+	observe.Gauge(ctx, "scorix.auth.outbox.backlog", 7)
+	m := r.metrics(t)
+	sum := m["scorix.authz.decisions"].Data.(metricdata.Sum[int64])
+	if len(sum.DataPoints) != 1 || sum.DataPoints[0].Value != 3 || attr(sum.DataPoints[0].Attributes, "decision") != "deny" ||
+		attr(sum.DataPoints[0].Attributes, "permission") != "doc.read" {
+		t.Fatalf("decisions = %+v", sum.DataPoints)
+	}
+	gauge := m["scorix.auth.outbox.backlog"].Data.(metricdata.Gauge[int64])
+	if len(gauge.DataPoints) != 1 || gauge.DataPoints[0].Value != 7 {
+		t.Fatalf("backlog = %+v", gauge.DataPoints)
+	}
+}

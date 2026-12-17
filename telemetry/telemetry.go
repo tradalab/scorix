@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -46,13 +47,16 @@ type Telemetry struct {
 	duration metric.Float64Histogram
 	active   metric.Int64UpDownCounter
 	shed     metric.Int64Counter
+	meter    metric.Meter
+	counters sync.Map
+	gauges   sync.Map
 	stop     []func(context.Context) error
 }
 
 // New instruments with the given providers, for tests or a service that builds its own SDK.
 func New(tp trace.TracerProvider, mp metric.MeterProvider) (*Telemetry, error) {
 	m := mp.Meter(scope)
-	t := &Telemetry{tracer: tp.Tracer(scope), prop: propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})}
+	t := &Telemetry{tracer: tp.Tracer(scope), meter: m, prop: propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})}
 	var err error
 	if t.duration, err = m.Float64Histogram("rpc.server.call.duration", metric.WithUnit("s"),
 		metric.WithDescription("How long a call took, from arrival to its last byte."),
@@ -144,6 +148,7 @@ func Start(ctx context.Context, cfg Config) (*Telemetry, error) {
 	otel.SetTracerProvider(tp)
 	otel.SetMeterProvider(mp)
 	otel.SetTextMapPropagator(t.prop)
+	observe.SetMetrics(t.Metrics())
 	return t, nil
 }
 
@@ -219,3 +224,43 @@ func (t *Telemetry) Inject(ctx context.Context, h http.Header) {
 }
 
 var _ kernel.Observer = (*Telemetry)(nil)
+
+// Metrics is an observe.Metrics on t's meter: a name becomes an OpenTelemetry Int64Counter or
+// Int64Gauge on first use and each label an attribute. Start also sets it with observe.SetMetrics.
+func (t *Telemetry) Metrics() observe.Metrics { return otelMetrics{t} }
+
+type otelMetrics struct{ t *Telemetry }
+
+func attrs(labels []observe.Label) metric.MeasurementOption {
+	kv := make([]attribute.KeyValue, len(labels))
+	for i, l := range labels {
+		kv[i] = attribute.String(l.Key, l.Value)
+	}
+	return metric.WithAttributes(kv...)
+}
+
+func (m otelMetrics) Add(ctx context.Context, name string, delta int64, labels ...observe.Label) {
+	c, ok := m.t.counters.Load(name)
+	if !ok {
+		made, err := m.t.meter.Int64Counter(name)
+		if err != nil {
+			observe.Log(ctx).Warn("telemetry: a counter could not be made", "name", name, "err", err)
+			return
+		}
+		c, _ = m.t.counters.LoadOrStore(name, made)
+	}
+	c.(metric.Int64Counter).Add(ctx, delta, attrs(labels))
+}
+
+func (m otelMetrics) Set(ctx context.Context, name string, value int64, labels ...observe.Label) {
+	g, ok := m.t.gauges.Load(name)
+	if !ok {
+		made, err := m.t.meter.Int64Gauge(name)
+		if err != nil {
+			observe.Log(ctx).Warn("telemetry: a gauge could not be made", "name", name, "err", err)
+			return
+		}
+		g, _ = m.t.gauges.LoadOrStore(name, made)
+	}
+	g.(metric.Int64Gauge).Record(ctx, value, attrs(labels))
+}
