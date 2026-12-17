@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
 )
 
@@ -62,6 +63,7 @@ type entry struct {
 type Mux struct {
 	name string
 	cmds []entry
+	auth *auth
 }
 
 // NewMux names the program in help and usage lines.
@@ -143,6 +145,14 @@ func (m *Mux) find(service, name string) (entry, bool) {
 // scalar or repeated scalar request field, --input with the request as JSON (- reads stdin) for
 // the fields the flags leave unset, --json for one-line output, --yes, and --timeout.
 func (m *Mux) Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	args, err := m.takeProfile(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitUsage
+	}
+	if code, ok := m.builtin(ctx, args, stdin, stdout, stderr); ok {
+		return code
+	}
 	if len(args) < 2 || args[0] == "help" {
 		return m.help(stdout, stderr, args)
 	}
@@ -174,7 +184,7 @@ func (m *Mux) Run(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	}
 	pretty := !opt.json && !e.streams
 	err = e.run(ctx, in, func(out proto.Message) error {
-		b, err := protojson.Marshal(out)
+		b, err := protojson.Marshal(redact.Response(out))
 		if err != nil {
 			return err
 		}
@@ -461,6 +471,12 @@ func (m *Mux) help(stdout, stderr io.Writer, args []string) int {
 			continue
 		}
 		fmt.Fprintf(tw, "  %s %s\t%s\n", e.Service, e.Name, firstLine(e.Doc))
+	}
+	if m.auth != nil && len(words) == 0 {
+		_, _ = fmt.Fprintln(tw, "\n  login [--browser | --token-stdin]\tsign in; the device code flow unless a flag says otherwise")
+		_, _ = fmt.Fprintln(tw, "  logout\tforget and revoke this profile's tokens")
+		_, _ = fmt.Fprintln(tw, "  whoami\twho this profile is signed in as")
+		_, _ = fmt.Fprintln(tw, "  --profile <name>\tbefore any command: which saved sign-in to use (default: default)")
 	}
 	tw.Flush()
 	return ExitOK

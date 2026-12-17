@@ -20,13 +20,13 @@ func TestAdmitAsksThePolicyOnlyWhenAPermissionIsNamed(t *testing.T) {
 		return nil
 	})
 	ana := Principal{Kind: User, ID: "ana"}
-	if err := (Rule{}).Admit(context.Background(), ana, nil); err != nil {
+	if err := admit(Rule{}, context.Background(), ana, nil); err != nil {
 		t.Fatalf("a rule with no permission refused: %v", err)
 	}
-	if err := (Rule{Permission: "things.read"}).Admit(context.Background(), ana, pol); err != nil {
+	if err := admit(Rule{Permission: "things.read"}, context.Background(), ana, pol); err != nil {
 		t.Fatalf("an allowed permission refused: %v", err)
 	}
-	err := (Rule{Permission: "things.write"}).Admit(context.Background(), ana, pol)
+	err := admit(Rule{Permission: "things.write"}, context.Background(), ana, pol)
 	if fault.CodeOf(err) != fault.CodeDenied || !strings.Contains(err.Error(), "needs things.write: not an editor") {
 		t.Fatalf("refusal = %v", err)
 	}
@@ -39,7 +39,7 @@ func TestAPolicysOwnFaultKeepsItsCode(t *testing.T) {
 	pol := PolicyFunc(func(context.Context, Principal, string) error {
 		return fault.New(fault.CodeUnavailable, "policy store down")
 	})
-	if err := (Rule{Permission: "x"}).Admit(context.Background(), Principal{}, pol); fault.CodeOf(err) != fault.CodeUnavailable {
+	if err := admit(Rule{Permission: "x"}, context.Background(), Principal{}, pol); fault.CodeOf(err) != fault.CodeUnavailable {
 		t.Fatalf("err = %v, want the policy's own unavailable", err)
 	}
 }
@@ -48,4 +48,9 @@ func TestARulesTimeoutReplacesTheFallbackOnlyWhenSet(t *testing.T) {
 	if (Rule{}).TimeoutOr(time.Second) != time.Second || (Rule{Timeout: time.Millisecond}).TimeoutOr(time.Second) != time.Millisecond {
 		t.Fatal("TimeoutOr picked the wrong one")
 	}
+}
+
+func admit(r Rule, ctx context.Context, p Principal, pol Policy) error {
+	_, err := r.AdmitRequest(ctx, p, pol)
+	return err
 }

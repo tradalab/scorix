@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
@@ -93,7 +94,7 @@ func Handle[Req, Res any, PReq interface {
 	}
 	m.mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, hr *http.Request) {
 		var err error
-		ctx, done := kernel.Observe(hr.Context(), m.opt.Observer, "rest", kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous})
+		ctx, done := kernel.Observe(kernel.WithVia(hr.Context(), kernel.ViaREST), m.opt.Observer, "rest", kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
 		defer scorixconnect.Settle(done, &err)
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(ctx, r.Rule.TimeoutOr(m.opt.Timeout))
@@ -109,20 +110,21 @@ func Handle[Req, Res any, PReq interface {
 				m.opt.Audit(ctx, kernel.Audit{Transport: "rest", Procedure: r.Procedure, Principal: p, Request: clean, Duration: time.Since(start), Err: err})
 			}, &err)
 		}
-		authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous})
+		authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
 		if err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
 		}
 		ctx = authed
-		p, _ := kernel.PrincipalFrom(ctx)
-		if err = r.Rule.Admit(ctx, p, m.opt.Policy); err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
 		req = PReq(new(Req))
 		if err = bind(req, r, hr); err != nil {
 			err = connect.NewError(connect.CodeInvalidArgument, err)
+			m.opt.WriteError(w, hr, err)
+			return
+		}
+		ctx = kernel.WithRequest(ctx, kernel.ProtoFields(req))
+		p, _ := kernel.PrincipalFrom(ctx)
+		if ctx, err = r.Rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
 		}
@@ -134,11 +136,14 @@ func Handle[Req, Res any, PReq interface {
 		}
 		var res *Res
 		res, err = run(ctx, (*Req)(req))
+		if err == nil {
+			err = r.Rule.PostFilter(ctx, p, m.opt.Policy, PRes(res))
+		}
 		if err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
 		}
-		body, err := Marshal(PRes(res))
+		body, err := Marshal(redact.Response(PRes(res)))
 		if err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
@@ -332,6 +337,36 @@ func Message(err error) string { return gate.Message(err) }
 func writeError(w http.ResponseWriter, _ *http.Request, err error) {
 	body, _ := json.Marshal(map[string]string{"code": scorixconnect.Code(err).String(), "message": Message(err)})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if c := Challenge(err); c != "" {
+		w.Header().Set("WWW-Authenticate", c)
+	}
 	w.WriteHeader(Status(err))
 	w.Write(body)
+}
+
+// Challenge is the WWW-Authenticate value err asks for: the RFC 9470 step-up challenge for
+// fault.CodeStepUp with acr_values and max_age only when the refusal names them, a bare
+// Bearer challenge for any other 401, else "".
+func Challenge(err error) string {
+	fe, ok := errors.AsType[*fault.Error](err)
+	if !ok {
+		if err != nil && Status(err) == http.StatusUnauthorized {
+			return "Bearer"
+		}
+		return ""
+	}
+	switch fe.Code {
+	case fault.CodeStepUp:
+		c := `Bearer error="insufficient_user_authentication"`
+		if acr, _ := fe.Details["acr"].(string); acr != "" {
+			c += `, acr_values=` + strconv.Quote(acr)
+		}
+		if age, ok := fe.Details["max_age"].(int64); ok {
+			c += `, max_age=` + strconv.FormatInt(age, 10)
+		}
+		return c
+	case fault.CodeUnauthenticated:
+		return "Bearer"
+	}
+	return ""
 }

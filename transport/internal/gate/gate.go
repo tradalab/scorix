@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/tradalab/scorix/internal/atdevice"
 	"github.com/tradalab/scorix/kernel"
 )
 
@@ -18,6 +19,7 @@ func Authenticate(ctx context.Context, auth kernel.Authenticator, call kernel.Ca
 	if err != nil {
 		return nil, err
 	}
+	ctx = atdevice.Clear(ctx)
 	p, ok := kernel.PrincipalFrom(ctx)
 	if !ok {
 		return nil, connect.NewError(connect.CodeInternal, errors.New("the authenticator accepted the call without naming a principal"))

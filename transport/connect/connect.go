@@ -68,21 +68,24 @@ func Unary[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(con
 			key := req.Header().Get("Idempotency-Key")
 			if !rule.Replay || key == "" {
 				out, err = fn(ctx, req.Msg)
+			} else {
+				out, err = Replay(ctx, m.opt.Replay, procedure, key, req.Msg, func(ctx context.Context, in *Req) (*Res, error) {
+					res, err := fn(ctx, in)
+					if err != nil {
+						return nil, m.wire(err)
+					}
+					return res, nil
+				})
+			}
+			if err != nil {
 				return err
 			}
-			out, err = Replay(ctx, m.opt.Replay, procedure, key, req.Msg, func(ctx context.Context, in *Req) (*Res, error) {
-				res, err := fn(ctx, in)
-				if err != nil {
-					return nil, m.wire(err)
-				}
-				return res, nil
-			})
-			return err
+			return m.postFilter(ctx, rule, out)
 		})
 		if err != nil {
 			return nil, err
 		}
-		return connect.NewResponse(out), nil
+		return connect.NewResponse(writeOnlyCleared(out)), nil
 	}, m.limit())
 }
 
@@ -93,7 +96,12 @@ func ServerStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn f
 	m.claim(procedure, rule)
 	m.routes[procedure] = connect.NewServerStreamHandler(procedure, func(ctx context.Context, req *connect.Request[Req], st *connect.ServerStream[Res]) error {
 		return m.serve(ctx, procedure, rule, req.Header(), req.Msg, func(ctx context.Context) error {
-			return fn(ctx, req.Msg, st.Send)
+			return fn(ctx, req.Msg, func(res *Res) error {
+				if err := m.postFilter(ctx, rule, res); err != nil {
+					return err
+				}
+				return st.Send(writeOnlyCleared(res))
+			})
 		})
 	}, m.limit())
 }
@@ -114,12 +122,15 @@ func ClientStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn f
 				}
 				return nil, io.EOF
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			return m.postFilter(ctx, rule, out)
 		})
 		if err != nil {
 			return nil, err
 		}
-		return connect.NewResponse(out), nil
+		return connect.NewResponse(writeOnlyCleared(out)), nil
 	}, m.limit())
 }
 
@@ -130,16 +141,21 @@ func BidiStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn fun
 	m.claim(procedure, rule)
 	m.routes[procedure] = connect.NewBidiStreamHandler(procedure, func(ctx context.Context, st *connect.BidiStream[Req, Res]) error {
 		return m.serve(ctx, procedure, rule, st.RequestHeader(), nil, func(ctx context.Context) error {
-			return fn(ctx, st.Receive, st.Send)
+			return fn(ctx, st.Receive, func(res *Res) error {
+				if err := m.postFilter(ctx, rule, res); err != nil {
+					return err
+				}
+				return st.Send(writeOnlyCleared(res))
+			})
 		})
 	}, m.limit())
 }
 
 func (m *Mux) serve(ctx context.Context, procedure string, rule kernel.Rule, h http.Header, req any, run func(context.Context) error) (err error) {
-	ctx, done := kernel.Observe(ctx, m.opt.Observer, "connect", kernel.Call{Procedure: procedure, Header: h})
+	ctx, done := kernel.Observe(kernel.WithVia(ctx, kernel.ViaConnect), m.opt.Observer, "connect", kernel.Call{Procedure: procedure, Header: h, Anonymous: rule.Anonymous})
 	defer Settle(done, &err)
 	start := time.Now()
-	authed, cancel, err := m.enter(ctx, procedure, rule, h)
+	authed, cancel, err := m.enter(ctx, procedure, rule, h, req)
 	defer cancel()
 	if rule.Audit {
 		defer Settle(func(err error) { m.audit(authed, ctx, procedure, start, req, err) }, &err)
@@ -192,27 +208,46 @@ func (m *Mux) audit(authed, ctx context.Context, procedure string, start time.Ti
 	m.opt.Audit(authed, kernel.Audit{Transport: "connect", Procedure: procedure, Principal: p, Request: clean, Duration: time.Since(start), Err: err})
 }
 
-func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h http.Header) (context.Context, context.CancelFunc, error) {
+func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h http.Header, req any) (context.Context, context.CancelFunc, error) {
 	ctx, cancel := context.WithTimeout(ctx, rule.TimeoutOr(m.opt.Timeout))
-	ctx, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: procedure, Header: h})
+	ctx, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: procedure, Header: h, Anonymous: rule.Anonymous})
 	if err != nil {
 		return nil, cancel, err
 	}
-	p, _ := kernel.PrincipalFrom(ctx)
-	if err := rule.Admit(ctx, p, m.opt.Policy); err != nil {
-		return ctx, cancel, err
+	if msg, ok := req.(proto.Message); ok {
+		ctx = kernel.WithRequest(ctx, kernel.ProtoFields(msg))
 	}
-	return ctx, cancel, nil
+	p, _ := kernel.PrincipalFrom(ctx)
+	ctx, err = rule.AdmitRequest(ctx, p, m.opt.Policy)
+	return ctx, cancel, err
+}
+
+func (m *Mux) postFilter(ctx context.Context, rule kernel.Rule, res any) error {
+	p, _ := kernel.PrincipalFrom(ctx)
+	return rule.PostFilter(ctx, p, m.opt.Policy, res)
+}
+
+func writeOnlyCleared[T any](res *T) *T {
+	msg, ok := any(res).(proto.Message)
+	if !ok {
+		return res
+	}
+	out, _ := any(redact.Response(msg)).(*T)
+	return out
 }
 
 var faultCodes = map[string]connect.Code{
-	fault.CodeInternal:    connect.CodeInternal,
-	fault.CodeNotFound:    connect.CodeNotFound,
-	fault.CodeDenied:      connect.CodePermissionDenied,
-	fault.CodeCanceled:    connect.CodeCanceled,
-	fault.CodeOverloaded:  connect.CodeResourceExhausted,
-	fault.CodeUnavailable: connect.CodeUnavailable,
-	fault.CodeInvalid:     connect.CodeInvalidArgument,
+	fault.CodeInternal:           connect.CodeInternal,
+	fault.CodeNotFound:           connect.CodeNotFound,
+	fault.CodeDenied:             connect.CodePermissionDenied,
+	fault.CodeCanceled:           connect.CodeCanceled,
+	fault.CodeOverloaded:         connect.CodeResourceExhausted,
+	fault.CodeUnavailable:        connect.CodeUnavailable,
+	fault.CodeInvalid:            connect.CodeInvalidArgument,
+	fault.CodeUnauthenticated:    connect.CodeUnauthenticated,
+	fault.CodeStepUp:             connect.CodeUnauthenticated,
+	fault.CodeConfirm:            connect.CodeFailedPrecondition,
+	fault.CodeFailedPrecondition: connect.CodeFailedPrecondition,
 }
 
 // Code is the code err reaches a caller with: a *connect.Error keeps its own, a *fault.Error

@@ -11,16 +11,19 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Audit is one call recorded for who changed what: the transport it came over, the
-// Principal (zero when it was refused before anyone was named), the Request with PII
-// masked and SECRET fields cleared, how long it took, and the error it ended with.
+// Audit is one call: its transport, Principal (zero when refused before anyone was named),
+// Request with PII masked and SECRET fields cleared (Body, already so, when it is JSON),
+// duration, error, authorization Decision of note, and the Resource it acted on.
 type Audit struct {
 	Transport string
 	Procedure string
 	Principal Principal
 	Request   proto.Message
+	Body      json.RawMessage
 	Duration  time.Duration
 	Err       error
+	Decision  string
+	Resource  Resource
 }
 
 // Auditor receives every call whose Rule sets Audit, refused ones included, after it ends.
@@ -37,17 +40,34 @@ func LogAudit(l *slog.Logger) Auditor {
 			slog.String("transport", a.Transport), slog.String("procedure", a.Procedure), slog.String("principal", principal),
 			slog.Duration("duration", a.Duration), slog.Bool("ok", a.Err == nil),
 		}
-		if a.Request != nil {
-			if b, err := protojson.Marshal(a.Request); err == nil {
-				var compact bytes.Buffer
-				if json.Compact(&compact, b) == nil {
-					attrs = append(attrs, slog.String("request", compact.String()))
-				}
-			}
+		if body := a.RequestJSON(); body != "" {
+			attrs = append(attrs, slog.String("request", body))
 		}
 		if a.Err != nil {
 			attrs = append(attrs, slog.String("error", a.Err.Error()))
 		}
+		if a.Decision != "" {
+			attrs = append(attrs, slog.String("decision", a.Decision))
+		}
+		if a.Resource.Type != "" {
+			attrs = append(attrs, slog.String("resource", a.Resource.Type+":"+a.Resource.ID))
+		}
 		l.LogAttrs(ctx, slog.LevelInfo, "audit", attrs...)
 	}
+}
+
+// RequestJSON is the request as compact JSON: Request marshalled as is, else Body; empty for none.
+func (a Audit) RequestJSON() string {
+	b := []byte(a.Body)
+	if a.Request != nil {
+		var err error
+		if b, err = protojson.Marshal(a.Request); err != nil {
+			return ""
+		}
+	}
+	var compact bytes.Buffer
+	if len(b) == 0 || json.Compact(&compact, b) != nil {
+		return ""
+	}
+	return compact.String()
 }

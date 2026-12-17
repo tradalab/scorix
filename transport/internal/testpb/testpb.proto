@@ -34,3 +34,16 @@ message Thing {
   optional int64 rank = 16;
   optional Nested best = 17;
 }
+
+message Doc {
+  string id = 1;
+  string title = 2;
+}
+
+message Docs {
+  string folder = 1;
+  repeated string tags = 2;
+  repeated Nested children = 3;
+  repeated Doc docs = 4;
+  string next_page_token = 5;
+}

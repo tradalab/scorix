@@ -13,6 +13,14 @@ const (
 	CodeOverloaded  = "overloaded"  // concurrency budget exhausted, retry later
 	CodeUnavailable = "unavailable" // transport/peer gone
 	CodeInvalid     = "invalid"
+	// CodeUnauthenticated: no caller, or a credential that does not verify.
+	CodeUnauthenticated = "unauthenticated"
+	// CodeStepUp: the caller is known but signed in too weakly; Details["acr"] names what is needed.
+	CodeStepUp = "step_up_required"
+	// CodeConfirm: an agent called something a person must confirm first.
+	CodeConfirm = "confirmation_required"
+	// CodeFailedPrecondition: the request is well formed but the system is not in a state to allow it.
+	CodeFailedPrecondition = "failed_precondition"
 )
 
 type Error struct {

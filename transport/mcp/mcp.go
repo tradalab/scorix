@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
@@ -46,6 +47,8 @@ type Options struct {
 	Policy  kernel.Policy
 	Name    string
 	Version string
+	// Resource, when set, answers a refused call with where to get a token (RFC 9728).
+	Resource *Resource
 }
 
 // Tool describes one rpc to an agent. InputSchema and OutputSchema are JSON Schema.
@@ -80,6 +83,8 @@ func NewMux(opt Options) (*Mux, error) {
 		return nil, errors.New("transport/mcp: Options.Timeout is required")
 	case opt.Audit == nil:
 		return nil, errors.New("transport/mcp: Options.Audit is required")
+	case opt.Resource != nil && !absolute(opt.Resource.URL):
+		return nil, errors.New("transport/mcp: Options.Resource.URL must be an absolute https or http URL")
 	}
 	return &Mux{opt: opt}, nil
 }
@@ -182,14 +187,14 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res.Result = map[string]any{}
 	case "tools/list":
 		if _, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Header: r.Header}); err != nil {
-			refuse(w, req.ID, err)
+			m.refuse(w, req.ID, err)
 			return
 		}
 		res.Result = map[string]any{"tools": m.descriptors()}
 	case "tools/call":
 		result, rerr, authErr := m.call(ctx, r.Header, req.Params)
 		if authErr != nil {
-			refuse(w, req.ID, authErr)
+			m.refuse(w, req.ID, authErr)
 			return
 		}
 		res.Result, res.Error = result, rerr
@@ -252,12 +257,12 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 		return nil, &rpcError{codeInvalidParams, "unknown tool: " + p.Name}, nil
 	}
 	var err error
-	ctx, done := kernel.Observe(ctx, m.opt.Observer, "mcp", kernel.Call{Procedure: t.Procedure, Header: h})
+	ctx, done := kernel.Observe(kernel.WithVia(ctx, kernel.ViaMCP), m.opt.Observer, "mcp", kernel.Call{Procedure: t.Procedure, Header: h, Anonymous: t.Rule.Anonymous})
 	defer scorixconnect.Settle(done, &err)
 	ctx, cancel := context.WithTimeout(ctx, t.Rule.TimeoutOr(m.opt.Timeout))
 	defer cancel()
 	start := time.Now()
-	authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: t.Procedure, Header: h})
+	authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: t.Procedure, Header: h, Anonymous: t.Rule.Anonymous})
 	if err != nil {
 		m.opt.Audit(ctx, Event{Tool: t.Name, Procedure: t.Procedure, Duration: time.Since(start), Err: err})
 		return nil, nil, err
@@ -265,6 +270,7 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 	principal, _ := kernel.PrincipalFrom(authed)
 	var args json.RawMessage
 	var out proto.Message
+	var refused error
 	err = func() (err error) {
 		defer scorixconnect.Settle(func(err error) {
 			m.opt.Audit(authed, Event{Tool: t.Name, Procedure: t.Procedure, Principal: principal, Arguments: args, Duration: time.Since(start), Err: err})
@@ -274,19 +280,26 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 			return err
 		}
 		args, _ = rest.Marshal(redact.Log(req))
-		if err = t.Rule.Admit(authed, principal, m.opt.Policy); err != nil {
+		authed = kernel.WithRequest(authed, kernel.ProtoFields(req))
+		if authed, err = t.Rule.AdmitRequest(authed, principal, m.opt.Policy); err != nil {
+			refused = err
 			return err
 		}
-		out, err = t.run(authed, req)
-		return err
+		if out, err = t.run(authed, req); err != nil {
+			return err
+		}
+		return t.Rule.PostFilter(authed, principal, m.opt.Policy, out)
 	}()
 	if bad, ok := errors.AsType[*badArguments](err); ok {
 		return nil, &rpcError{codeInvalidParams, "arguments of " + t.Name + ": " + bad.Error()}, nil
 	}
+	if code := fault.CodeOf(refused); code == fault.CodeStepUp || code == fault.CodeUnauthenticated {
+		return nil, nil, refused
+	}
 	if err != nil {
 		return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": rest.Message(err)}}}, nil, nil
 	}
-	body, err := rest.Marshal(redact.Agent(out))
+	body, err := rest.Marshal(redact.Agent(redact.Response(out)))
 	if err != nil {
 		return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": "the result of " + t.Name + " cannot be written as JSON: " + err.Error()}}}, nil, nil
 	}
@@ -296,7 +309,10 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 	}, nil, nil
 }
 
-func refuse(w http.ResponseWriter, id json.RawMessage, err error) {
+func (m *Mux) refuse(w http.ResponseWriter, id json.RawMessage, err error) {
+	if c := m.challenge(err); c != "" {
+		w.Header().Set("WWW-Authenticate", c)
+	}
 	reply(w, rest.Status(err), response{JSONRPC: "2.0", ID: id, Error: &rpcError{codeInvalidRequest, rest.Message(err)}})
 }
 

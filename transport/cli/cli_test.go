@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/internal/redactpb"
 	"github.com/tradalab/scorix/transport/internal/testpb"
 )
 
@@ -438,4 +439,15 @@ func TestABoolFlagStandsAloneOrTakesTrueOrFalse(t *testing.T) {
 		t.Fatalf("--active false = %d %s", r.code, r.errOut)
 	}
 	sameAs(t, got, `{"id":"t1"}`)
+}
+
+func TestTheCLINeverPrintsAWriteOnlyValue(t *testing.T) {
+	m := NewMux("acme")
+	Register(m, Command{Service: "accounts", Name: "get"}, func(context.Context, *redactpb.Account) (*redactpb.Account, error) {
+		return &redactpb.Account{Id: "a1", Password: "hunter2", Owner: &redactpb.Owner{Team: "core", Token: "owner-token"}}, nil
+	})
+	r := run(m, "", "accounts", "get", "--json")
+	if r.code != ExitOK || strings.Contains(r.out, "hunter2") || strings.Contains(r.out, "owner-token") || !strings.Contains(r.out, `"a1"`) {
+		t.Fatalf("printed %d %q %q", r.code, r.out, r.errOut)
+	}
 }
