@@ -637,7 +637,7 @@ func (s *Server) backchannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !logoutTyped(raw) {
-		http.Error(w, "the logout token's typ is not "+logoutTyp, http.StatusBadRequest)
+		http.Error(w, "the logout token's typ is not "+logoutTyp+" or JWT", http.StatusBadRequest)
 		return
 	}
 	reached := false
@@ -731,7 +731,7 @@ func logoutTyped(raw string) bool {
 		return true
 	}
 	typ := strings.ToLower(*h.Typ)
-	return typ == logoutTyp || typ == "application/"+logoutTyp
+	return typ == logoutTyp || typ == "application/"+logoutTyp || typ == "jwt"
 }
 
 func claimString(claims map[string]any, name string) string {

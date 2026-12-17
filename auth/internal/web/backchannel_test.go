@@ -62,17 +62,34 @@ func TestALogoutTokenTypedAsAnotherKindOfJWTIsRefused(t *testing.T) {
 	p := newIdP(t)
 	s := oidcSite(t, p)
 	b := signedInSession(t, s)
-	if code := backchannelLogout(t, s, p.logoutToken(t, "JWT", jwt.MapClaims{"jti": "a"})); code != http.StatusBadRequest {
-		t.Fatalf("typ JWT: %d", code)
+	for _, typ := range []string{"at+jwt", "secevent+jwt"} {
+		if code := backchannelLogout(t, s, p.logoutToken(t, typ, jwt.MapClaims{"jti": typ})); code != http.StatusBadRequest {
+			t.Fatalf("typ %s: %d", typ, code)
+		}
+	}
+	if code := backchannelLogout(t, s, p.logoutToken(t, "JWT", jwt.MapClaims{"events": nil})); code != http.StatusBadRequest {
+		t.Fatalf("an id_token sent as a logout token: %d", code)
 	}
 	if !stillSignedIn(t, s, b) {
 		t.Fatal("a mistyped logout token ended the session")
 	}
-	if code := backchannelLogout(t, s, p.logoutToken(t, "logout+jwt", jwt.MapClaims{"jti": "b"})); code != 200 {
+	if code := backchannelLogout(t, s, p.logoutToken(t, "logout+jwt", nil)); code != 200 {
 		t.Fatalf("typ logout+jwt: %d", code)
 	}
 	if stillSignedIn(t, s, b) {
 		t.Fatal("the session outlived a logout+jwt token")
+	}
+}
+
+func TestALogoutTokenTypedJWTAsZitadelSendsItEndsTheSession(t *testing.T) {
+	p := newIdP(t)
+	s := oidcSite(t, p)
+	b := signedInSession(t, s)
+	if code := backchannelLogout(t, s, p.logoutToken(t, "JWT", nil)); code != 200 {
+		t.Fatalf("typ JWT: %d", code)
+	}
+	if stillSignedIn(t, s, b) {
+		t.Fatal("the session outlived the provider's logout token")
 	}
 }
 
