@@ -202,10 +202,6 @@ func New(opts ...Option) *Module {
 	return m
 }
 
-// resolveDriver slots the compiled-in dialect between the manifest and the
-// built-in default: modules.sqlx still wins, and the env overrides OnLoad
-// applies afterwards still win over both. It runs before defaults() because the
-// DSN and pool sizes branch on whether the driver is SQLite.
 func (m *Module) resolveDriver() {
 	if m.cfg.Driver == "" {
 		m.cfg.Driver = m.defaultDriver
@@ -264,6 +260,11 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	if err := ctx.Decode(&m.cfg); err != nil {
 		return fmt.Errorf("[sqlx] decode config: %w", err)
 	}
+	named := m.cfg
+	if err := ctx.ApplyOverrides(&named); err != nil {
+		return fmt.Errorf("[sqlx] apply overrides: %w", err)
+	}
+	m.cfg.Driver = named.Driver
 	m.resolveDriver()
 
 	if err := ctx.ApplyOverrides(&m.cfg); err != nil {

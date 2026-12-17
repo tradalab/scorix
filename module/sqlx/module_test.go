@@ -2,11 +2,15 @@ package sqlx
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+
+	"github.com/tradalab/scorix/config"
+	"github.com/tradalab/scorix/module"
 )
 
 func TestConfigDefaults(t *testing.T) {
@@ -411,4 +415,35 @@ func TestExecOfNoStatementIsAnErrorNotAPanic(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestADriverNamedByTheEnvironmentGetsItsOwnPool(t *testing.T) {
+	t.Setenv("SCORIX_MODULE_SQLX_DRIVER", "server")
+	t.Setenv("SCORIX_MODULE_SQLX_DSN", "server://db")
+	for name, c := range map[string]struct {
+		open string
+		want int
+	}{"default": {"", 10}, "set by the environment": {"4", 4}} {
+		t.Run(name, func(t *testing.T) {
+			if c.open != "" {
+				t.Setenv("SCORIX_MODULE_SQLX_MAX_OPEN_CONNS", c.open)
+			}
+			m := New()
+			m.RegisterDriver("server", func(string) (*sqlx.DB, error) { return sqlx.Connect("sqlite", ":memory:") })
+			mgr := module.NewManager(&config.Config{Modules: map[string]any{"sqlx": map[string]any{"enabled": true}}}, deafCore{}, nil)
+			mgr.Register(m)
+			if err := mgr.LoadAll(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.OnStop() })
+			if got := m.DB().Stats().MaxOpenConnections; got != c.want {
+				t.Fatalf("a pool of %d connections, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+type deafCore struct{ module.Core }
+
+func (deafCore) Register(string, module.Permission, module.Access, func(context.Context, json.RawMessage) (any, error)) {
 }
