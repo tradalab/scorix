@@ -8,8 +8,16 @@ type Empty struct{}
 {{ range .Proto.Messages -}}
 type {{ .GoName }} struct {
 {{- range .Fields }}
-	{{ .GoName }} {{ .GoType }} `json:"{{ .JSONName }}"`
+	{{ .GoName }} {{ .GoType }} `json:"{{ .JSONName }}"{{ if or .Class .WriteOnly }} scorix:"{{ .Class }}{{ if and .Class .WriteOnly }},{{ end }}{{ if .WriteOnly }}write_only{{ end }}"{{ end }}`
 {{- end }}
 }
+{{- $writeOnly := false }}
+{{- range .Fields }}{{ if .WriteOnly }}{{ $writeOnly = true }}{{ end }}{{ end }}
+{{- if $writeOnly }}
+
+func ({{ .GoName }}) WriteOnlyFields() []string {
+	return []string{ {{- range .Fields }}{{ if .WriteOnly }}"{{ .JSONName }}", {{ end }}{{ end -}} }
+}
+{{- end }}
 
 {{ end -}}

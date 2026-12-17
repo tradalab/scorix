@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tradalab/scorix/internal/cli/runner/dialect"
@@ -73,7 +74,85 @@ func TestPatchServiceContext_FreshProject(t *testing.T) {
 	)
 	// Runtime config is no longer hardcoded - the module self-defaults and reads
 	// modules.sqlx / SCORIX_MODULE_SQLX_DSN at runtime (single source, no drift).
-	mustNotContain(t, out, `a.SetModuleConfig("sqlx"`)
+	mustNotContain(t, out, `a.SetModuleConfig("sqlx"`, "scorix/auth", "UseAuth", "provider.New")
+}
+
+const authGoMod = "module example.com/app\n\ngo 1.27.0\n\nrequire (\n\tgithub.com/tradalab/scorix v0.0.0\n\tgithub.com/tradalab/scorix/auth v0.0.0\n)\n"
+
+func TestPatchServiceContext_WiresAuthOnlyWhenGoModRequiresIt(t *testing.T) {
+	tables := []sqlTable{{Name: "user", GoName: "User", TableName: "user"}}
+	for name, c := range map[string]struct {
+		gomod string
+		wired bool
+	}{
+		"no go.mod":              {"", false},
+		"scorix alone":           {"module example.com/app\n\ngo 1.27.0\n\nrequire github.com/tradalab/scorix v0.0.0\n", false},
+		"scorix/auth required":   {authGoMod, true},
+		"scorix/auth in comment": {"module example.com/app\n\n// github.com/tradalab/scorix/auth\nrequire github.com/tradalab/scorix v0.0.0\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			svcPath := filepath.Join(root, "internal", "svc", "service_context.go")
+			writeStub(t, svcPath, stubSvcGo)
+			if c.gomod != "" {
+				writeStub(t, filepath.Join(root, "go.mod"), c.gomod)
+			}
+			if _, err := patchServiceContext(root, "example.com/app", tables, "example.com/app/etc", "etc", "", "", dialect.SQLite{}); err != nil {
+				t.Fatalf("patch: %v", err)
+			}
+			got, _ := os.ReadFile(svcPath)
+			wiring := []string{
+				`"github.com/tradalab/scorix/auth"`,
+				`"github.com/tradalab/scorix/auth/identity/sqlstore/provider"`,
+				`a.UseAuth(auth.New(auth.Options{Store: provider.New(sqlxMod.SQL, "sqlite")}))`,
+			}
+			if c.wired {
+				mustContain(t, string(got), wiring...)
+			} else {
+				mustNotContain(t, string(got), wiring...)
+			}
+			again, err := patchServiceContext(root, "example.com/app", tables, "example.com/app/etc", "etc", "", "", dialect.SQLite{})
+			if err != nil || again {
+				t.Fatalf("a second run rewrote the file (%v), so --check would never settle", err)
+			}
+		})
+	}
+}
+
+func TestPatchServiceContext_LeavesAHandWiredAuthAlone(t *testing.T) {
+	root := t.TempDir()
+	writeStub(t, filepath.Join(root, "go.mod"), authGoMod)
+	svcPath := filepath.Join(root, "internal", "svc", "service_context.go")
+	writeStub(t, svcPath, `package svc
+
+import (
+	"example.com/app/internal/config"
+	"github.com/tradalab/scorix/app"
+	"github.com/tradalab/scorix/auth"
+	"github.com/tradalab/scorix/auth/identity/sqlstore/provider"
+)
+
+type ServiceContext struct {
+	Cfg *config.Config
+}
+
+func NewServiceContext(a *app.App, ao auth.Options) *ServiceContext {
+	ao.Store = provider.New(nil, "sqlite")
+	a.UseAuth(auth.New(ao))
+	return &ServiceContext{}
+}
+`)
+	tables := []sqlTable{{Name: "user", GoName: "User", TableName: "user"}}
+	if _, err := patchServiceContext(root, "example.com/app", tables, "example.com/app/etc", "etc", "", "", dialect.SQLite{}); err != nil {
+		t.Fatalf("patch: %v", err)
+	}
+	got, _ := os.ReadFile(svcPath)
+	if n := strings.Count(string(got), "a.UseAuth("); n != 1 {
+		t.Fatalf("the app wires its own auth, yet the file calls UseAuth %d times:\n%s", n, got)
+	}
+	if n := strings.Count(string(got), `"github.com/tradalab/scorix/auth"`); n != 1 {
+		t.Fatalf("the auth import appears %d times:\n%s", n, got)
+	}
 }
 
 func TestPatchServiceContext_EmptyTables(t *testing.T) {

@@ -21,7 +21,7 @@ const scorixRepo = "https://github.com/tradalab/scorix"
 type BumpPin struct {
 	File string `json:"file"`
 	Line int    `json:"line"`
-	// module | go | workflow | install | floor
+	// module | auth | go | workflow | install | floor
 	Kind string `json:"kind"`
 	Was  string `json:"was"`
 	Now  string `json:"now,omitempty"`
@@ -115,6 +115,11 @@ func bump(ctx context.Context, opt BumpOptions, res *BumpResult) error {
 	if err := requireTag(ctx, root, version); err != nil {
 		return err
 	}
+	if hasKind(pins, "auth") {
+		if err := requireTag(ctx, root, "auth/"+version); err != nil {
+			return err
+		}
+	}
 	if err := requireClean(ctx, root, pins); err != nil {
 		return err
 	}
@@ -151,6 +156,8 @@ var (
 	replaceRe = regexp.MustCompile(`(?m)^(?:replace[ \t]+)?[ \t]*` + regexp.QuoteMeta(modulePath) + `[ \t]*=>`)
 )
 
+var authRequireRe = regexp.MustCompile(`(?m)^(?:require[ \t]+)?[ \t]*` + regexp.QuoteMeta(authModule) + `[ \t]+(v\S+)`)
+
 func hasKind(pins []BumpPin, kind string) bool {
 	for _, p := range pins {
 		if p.Kind == kind {
@@ -170,6 +177,9 @@ func scanPins(root string) (pins, floors []BumpPin, err error) {
 	text := string(b)
 	if m := requireRe.FindStringSubmatchIndex(text); m != nil {
 		pins = append(pins, BumpPin{File: "go.mod", Line: lineOf(text, m[0]), Kind: "module", Was: text[m[2]:m[3]]})
+	}
+	if m := authRequireRe.FindStringSubmatchIndex(text); m != nil {
+		pins = append(pins, BumpPin{File: "go.mod", Line: lineOf(text, m[0]), Kind: "auth", Was: text[m[2]:m[3]]})
 	}
 	if m := goDirRe.FindStringSubmatchIndex(text); m != nil {
 		pins = append(pins, BumpPin{File: "go.mod", Line: lineOf(text, m[0]), Kind: "go", Was: text[m[2]:m[3]]})
@@ -327,8 +337,13 @@ func editGoMod(ctx context.Context, root, version, goVersion string, pins []Bump
 	if out, err := bumpGo(ctx, root, "go", "mod", "edit", "-require="+modulePath+"@"+version); err != nil {
 		return exitErrorf(ExitFailed, "failed", "go mod edit -require: %s", strings.TrimSpace(out))
 	}
+	if hasKind(pins, "auth") {
+		if out, err := bumpGo(ctx, root, "go", "mod", "edit", "-require="+authModule+"@"+version); err != nil {
+			return exitErrorf(ExitFailed, "failed", "go mod edit -require: %s", strings.TrimSpace(out))
+		}
+	}
 	for _, p := range pins {
-		if p.Kind == "module" {
+		if p.Kind == "module" || p.Kind == "auth" {
 			res.Pins = append(res.Pins, BumpPin{File: p.File, Line: p.Line, Kind: p.Kind, Was: p.Was, Now: version})
 		}
 	}

@@ -147,7 +147,7 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 	for name := range used {
 		props := map[string]any{}
 		for _, f := range byName[name].Fields {
-			props[f.WireName] = typeOf(f)
+			props[f.WireName] = writeOnly(f, typeOf(f))
 		}
 		schemas[name] = map[string]any{"type": "object", "properties": props}
 	}

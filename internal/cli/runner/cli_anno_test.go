@@ -214,7 +214,7 @@ func TestMainTemplateWiresTheCLIOnlyWhenThereIsOne(t *testing.T) {
 	if plain := render(false); strings.Contains(plain, "RunCLI(") || strings.Contains(plain, `"os"`) {
 		t.Errorf("an app without @cli got the command line wiring:\n%s", plain)
 	}
-	if with := render(true); !strings.Contains(with, "app.RunCLI(manifest, os.Args[1:], setup)") || !strings.Contains(with, "handler.CLIWords") {
+	if with := render(true); !strings.Contains(with, "app.RunCLI(manifest, os.Args[1:], setup, options)") || !strings.Contains(with, "handler.CLIWords") {
 		t.Errorf("an app with @cli is not wired:\n%s", with)
 	}
 }
@@ -239,5 +239,21 @@ service Chat {
 	r := pf.Services[0].RPCs[0]
 	if r.CLIArg != "chat_id" || r.CLIRest != "extra_args" || r.CLISecret != "api_key" {
 		t.Errorf("arg %q rest %q secret %q", r.CLIArg, r.CLIRest, r.CLISecret)
+	}
+}
+
+func TestHandlerGivesEveryCommandItsContractRule(t *testing.T) {
+	pf := cliService(t, "  rpc GetThing (Req) returns (Res);\n  rpc Quiet (Req) returns (Res);\n")
+	if _, _, err := enrichProto(&pf); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := renderGeneratedFile(generatedFile{Path: "handler.go", Template: mustRead(template.GoHandler), Data: protoTemplateData{Module: "probe", Proto: pf, Services: pf.Services}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`a.Rule("account:get-thing", kernel.Rule{Effect: kernel.EffectReadonly})`, `a.Rule("account:quiet", kernel.Rule{Audit: true})`} {
+		if !strings.Contains(string(staged.Content), want) {
+			t.Errorf("handler lacks %s:\n%s", want, staged.Content)
+		}
 	}
 }

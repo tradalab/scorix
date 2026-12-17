@@ -28,9 +28,13 @@ var manifest []byte
 
 func main() {
 	log.SetFlags(log.Ltime)
+	options := app.Options{
+		URL:      "scorix://app/index.html",
+		Manifest: manifest,
+	}
 {{- if .HasCLI }}
 	if app.IsCLI(os.Args[1:], handler.CLIWords) {
-		os.Exit(app.RunCLI(manifest, os.Args[1:], setup))
+		os.Exit(app.RunCLI(manifest, os.Args[1:], setup, options))
 	}
 {{- end }}
 	mode := flag.String("mode", "app", "run mode: app | web")
@@ -46,10 +50,7 @@ func main() {
 		return
 	}
 
-	a, err := app.New(app.Options{
-		URL:      "scorix://app/index.html",
-		Manifest: manifest,
-	})
+	a, err := app.New(options)
 	if err != nil {
 		log.Fatal(err)
 	}

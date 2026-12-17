@@ -42,6 +42,10 @@ func renderGeneratedFile(f generatedFile) (stagedFile, error) {
 		"kebab":    idl.KebabName,
 		"exported": idl.ExportedName,
 		"pbName":   idl.ProtoGoName,
+		"rule":     appRuleOf,
+		"event":    eventRuleOf,
+		"perms":    permissionsOf,
+		"pkg":      importName,
 		"lowerFirst": func(s string) string {
 			if s == "" {
 				return s

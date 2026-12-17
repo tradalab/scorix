@@ -19,6 +19,7 @@ import (
 
 	"github.com/tradalab/scorix/internal/cli/runner/dialect"
 	"github.com/tradalab/scorix/internal/cli/template"
+	"golang.org/x/mod/modfile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -485,6 +486,25 @@ func patchServiceContext(root, moduleName string, tables []sqlTable, schemaPkgIm
 	return true, os.WriteFile(svcPath, content, 0o644)
 }
 
+const authModule = "github.com/tradalab/scorix/auth"
+
+func requiresAuthModule(root string) bool {
+	b, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return false
+	}
+	f, err := modfile.ParseLax("go.mod", b, nil)
+	if err != nil {
+		return false
+	}
+	for _, r := range f.Require {
+		if r.Mod.Path == authModule {
+			return true
+		}
+	}
+	return false
+}
+
 // renderServiceContext does not write, so --check can diff the result against disk.
 func renderServiceContext(root, moduleName string, tables []sqlTable, schemaPkgImport, schemaPkgName, migrationsPkgImport, migrationsPkgName string, d dialect.Dialect) (string, []byte, error) {
 	svcPath := filepath.Join(root, "internal", "svc", "service_context.go")
@@ -496,12 +516,16 @@ func renderServiceContext(root, moduleName string, tables []sqlTable, schemaPkgI
 
 	var imports, fields, init, assigns string
 	if len(tables) > 0 {
+		wireAuth := requiresAuthModule(root) && !strings.Contains(replaceBetweenMarkers(content, markerInit, ""), "a.UseAuth(")
 		importLines := []string{
 			"	\"github.com/jmoiron/sqlx\"",
 			"	_ " + strconv.Quote(d.DriverImport()),
 			"	scorixsqlx \"github.com/tradalab/scorix/module/sqlx\"",
 			"	" + strconv.Quote(moduleName+"/internal/model"),
 			"	" + strconv.Quote(dbPkgImport(schemaPkgImport, migrationsPkgImport)),
+		}
+		if wireAuth {
+			importLines = append(importLines, "	"+strconv.Quote(authModule), "	"+strconv.Quote(authModule+"/identity/sqlstore/provider"))
 		}
 		outside := replaceBetweenMarkers(content, markerImports, "")
 		var kept []string
@@ -534,6 +558,9 @@ func renderServiceContext(root, moduleName string, tables []sqlTable, schemaPkgI
 				"\ta.Module(sqlxMod)",
 			source, d.DriverName(),
 		)
+		if wireAuth {
+			init += fmt.Sprintf("\n\ta.UseAuth(auth.New(auth.Options{Store: provider.New(sqlxMod.SQL, %q)}))", d.DriverName())
+		}
 	}
 
 	content = replaceBetweenMarkers(content, markerImports, imports)

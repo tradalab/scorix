@@ -13,6 +13,7 @@ function render(status: string, error?: string) {
 }
 
 render("Initializing...")
+scorix.on("sys:auth:expired", () => location.reload())
 
 try {
   const reply = (await scorix.invoke("healthz:ping")) as { status?: string }

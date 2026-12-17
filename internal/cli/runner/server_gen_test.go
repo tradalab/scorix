@@ -41,7 +41,7 @@ func TestGenerateServerRoutesEveryRPCUnderItsFullProcedure(t *testing.T) {
 		`pb "example.com/acme/pb"`,
 		`const LinksPath = "/acme.links.Links/"`,
 		"Get(context.Context, *pb.Req) (*pb.Res, error)",
-		`connect.Unary(m, LinksPath+"Get", kernel.Rule{}, h.Get)`,
+		`connect.Unary(m, LinksPath+"Get", kernel.Rule{Effect: kernel.EffectReadonly}, h.Get)`,
 		`connect.Unary(m, LinksPath+"Put", kernel.Rule{Audit: true}, h.Put)`,
 		"func NewLinksClient(c *connect.Conn) LinksHandler { return linksClient{c} }",
 		`return connect.Call[pb.Req, pb.Res](ctx, x.c, LinksPath+"Get", in)`,
@@ -115,7 +115,7 @@ func TestGenerateServerRoutesTheRPCsThatHaveAnHTTPOption(t *testing.T) {
 	for _, want := range []string{
 		`"github.com/tradalab/scorix/transport/rest"`,
 		"func RegisterLinksHTTP(m *rest.Mux, h LinksHandler) {",
-		`rest.Handle(m, rest.Route{Method: "GET", Path: "/v1/links/{id}", Procedure: LinksPath + "Get", Anonymous: true, Headers: map[string]string{"agent": "User-Agent"}, Rule: kernel.Rule{}}, h.Get)`,
+		`rest.Handle(m, rest.Route{Method: "GET", Path: "/v1/links/{id}", Procedure: LinksPath + "Get", Anonymous: true, Headers: map[string]string{"agent": "User-Agent"}, Rule: kernel.Rule{Effect: kernel.EffectReadonly, Anonymous: true}}, h.Get)`,
 		`rest.Handle(m, rest.Route{Method: "PUT", Path: "/v1/links/{id}", Procedure: LinksPath + "Put", Body: "*", Headers: map[string]string{"agent": "User-Agent"}, Rule: kernel.Rule{Timeout: 3000000000, Permission: "links.write", Audit: true}}, h.Put)`,
 		`connect.Unary(m, LinksPath+"Put", kernel.Rule{Timeout: 3000000000, Permission: "links.write", Audit: true}, h.Put)`,
 	} {
@@ -171,7 +171,7 @@ func TestGenerateServerExposesTheMCPRPCsAsTools(t *testing.T) {
 		"Destructive:  true,",
 		"ReadOnly:     true,",
 		"Idempotent:   true,",
-		`Rule:         kernel.Rule{Permission: "links.admin", Audit: true},`,
+		`Rule:         kernel.Rule{Permission: "links.admin", Audit: true, Effect: kernel.EffectDestructive},`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated file lacks %q:\n%s", want, src)
@@ -315,7 +315,7 @@ func TestGenerateServerServesAServerStreamAndRefusesItWhereItCannotGo(t *testing
 	}
 	for _, want := range []string{
 		"Get(context.Context, *pb.Req, func(*pb.Res) error) error",
-		`connect.ServerStream(m, LinksPath+"Get", kernel.Rule{}, h.Get)`,
+		`connect.ServerStream(m, LinksPath+"Get", kernel.Rule{Effect: kernel.EffectReadonly}, h.Get)`,
 		"func (x linksClient) Get(ctx context.Context, in *pb.Req, each func(*pb.Res) error) error {",
 		`return connect.Stream[pb.Req, pb.Res](ctx, x.c, LinksPath+"Get", in, each)`,
 		`connect.Unary(m, LinksPath+"Put", kernel.Rule{Audit: true}, h.Put)`,
@@ -345,7 +345,7 @@ func TestGenerateServerServesClientStreamsAndBidiAndRefusesThemWhereTheyCannotGo
 	for _, want := range []string{
 		"Get(context.Context, func() (*pb.Req, error)) (*pb.Res, error)",
 		"Put(context.Context, func() (*pb.Req, error), func(*pb.Res) error) error",
-		`connect.ClientStream(m, LinksPath+"Get", kernel.Rule{}, h.Get)`,
+		`connect.ClientStream(m, LinksPath+"Get", kernel.Rule{Effect: kernel.EffectReadonly}, h.Get)`,
 		`connect.BidiStream(m, LinksPath+"Put", kernel.Rule{Audit: true}, h.Put)`,
 		`return connect.CallClientStream[pb.Req, pb.Res](ctx, x.c, LinksPath+"Get", recv)`,
 		`return connect.CallBidiStream(ctx, x.c, LinksPath+"Put", recv, send)`,
@@ -373,7 +373,7 @@ func TestGenerateServerAuditsWhatTheTraitSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`connect.Unary(m, LinksPath+"Put", kernel.Rule{}, h.Put)`, `connect.Unary(m, LinksPath+"Get", kernel.Rule{Audit: true}, h.Get)`} {
+	for _, want := range []string{`connect.Unary(m, LinksPath+"Put", kernel.Rule{}, h.Put)`, `connect.Unary(m, LinksPath+"Get", kernel.Rule{Audit: true, Effect: kernel.EffectReadonly}, h.Get)`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated file lacks %q:\n%s", want, src)
 		}
@@ -398,7 +398,7 @@ func TestGenerateServerAuditsEveryRPCThatIsNotReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`connect.Unary(m, LinksPath+"GetOne", kernel.Rule{}, h.GetOne)`,
+		`connect.Unary(m, LinksPath+"GetOne", kernel.Rule{Effect: kernel.EffectReadonly}, h.GetOne)`,
 		`connect.Unary(m, LinksPath+"Put", kernel.Rule{Audit: true}, h.Put)`,
 	} {
 		if !strings.Contains(src, want) {
@@ -574,6 +574,24 @@ func TestTheGeneratedClientBoundsACallByItsTimeoutTrait(t *testing.T) {
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated client lacks %q:\n%s", want, src)
+		}
+	}
+}
+
+func TestGenerateServerCarriesTheCallerContractIntoTheRule(t *testing.T) {
+	proto := strings.NewReplacer("package acme.links;\n", "package acme.links;\nimport \"scorix/v1/annotations.proto\";\n",
+		"rpc Put (Req) returns (Res);", `rpc Put (Req) returns (Res) { option (scorix.v1.rpc) = { effect: DESTRUCTIVE acr: "mfa" agent: AGENT_CONFIRM audit: false }; }`,
+		"rpc Get (Req) returns (Res);", `rpc Get (Req) returns (Res) { option (scorix.v1.rpc) = { anonymous: true }; }`).Replace(serverProto)
+	src, err := genServer(t, proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`kernel.Rule{Effect: kernel.EffectDestructive, Agent: kernel.AgentConfirm, Acr: "mfa"}, h.Put)`,
+		`kernel.Rule{Effect: kernel.EffectReadonly, Anonymous: true}, h.Get)`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("generated file lacks %q:\n%s", want, src)
 		}
 	}
 }

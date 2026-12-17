@@ -370,3 +370,36 @@ func TestBumpNoteWithoutAWorkflow(t *testing.T) {
 		t.Errorf("note:\n%s", note)
 	}
 }
+
+func TestBumpMovesTheAuthModuleWithScorix(t *testing.T) {
+	root := bumpApp(t, "v0.28.0", "1.27.0")
+	gomod := "module example.com/app\n\ngo 1.27.0\n\nrequire (\n\tgithub.com/tradalab/scorix v0.28.0\n\tgithub.com/tradalab/scorix/auth v0.28.0\n)\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(gomod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := fakeTools(t, "v0.29.0", "v0.29.0 1.27.0\n", "abc123\trefs/tags/v0.29.0\n", "")
+	res := &BumpResult{CLI: "v0.29.0"}
+	if err := bump(context.Background(), BumpOptions{Dir: root, Version: "v0.29.0"}, res); err != nil {
+		t.Fatal(err)
+	}
+	if !sawArg(calls, "-require=github.com/tradalab/scorix@v0.29.0") || !sawArg(calls, "-require=github.com/tradalab/scorix/auth@v0.29.0") {
+		t.Errorf("scorix and scorix/auth did not move together: %+v", *calls)
+	}
+	if !sawArg(calls, "refs/tags/auth/v0.29.0") {
+		t.Errorf("the auth/ tag was not asked of the remote: %+v", *calls)
+	}
+	kinds := map[string]string{}
+	for _, p := range res.Pins {
+		kinds[p.Kind] = p.Now
+	}
+	if kinds["auth"] != "v0.29.0" {
+		t.Errorf("the auth pin was not recorded as moved: %+v", res.Pins)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(strings.Replace(gomod, "scorix/auth v0.28.0", "scorix/auth v0.27.0", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := bump(context.Background(), BumpOptions{Dir: root, Check: true}, &BumpResult{CLI: "v0.28.0"}); err == nil || !strings.Contains(err.Error(), "different versions") {
+		t.Fatalf("scorix/auth on another version than scorix passed --check: %v", err)
+	}
+}

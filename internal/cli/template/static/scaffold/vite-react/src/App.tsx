@@ -11,6 +11,10 @@ export default function App() {
         const reply = await scorix.invoke("healthz:ping");
         setStatus((reply as any).status || "Running Smoothly");
       } catch (err: any) {
+        if (err.code === "step_up_required" && typeof err.details?.login === "string") {
+          location.assign(`${err.details.login}${err.details.login.includes("?") ? "&" : "?"}next=${encodeURIComponent(location.pathname)}`);
+          return;
+        }
         console.error("Scorix Connection Error:", err);
         setError(err.message || "Failed to connect to backend");
         setStatus("System Error");
@@ -19,6 +23,8 @@ export default function App() {
 
     checkHealth();
   }, []);
+
+  useEffect(() => scorix.on("sys:auth:expired", () => location.reload()), []);
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-50 flex flex-col items-center justify-center p-6 selection:bg-blue-500/30">

@@ -9,8 +9,36 @@ export type Empty = Record<string, never>;
 export interface {{ .GoName }} {
 {{- range .Fields }}
   {{ .JSONName }}{{ if .Repeated }}?{{ end }}: {{ .TSType }};
+{{- if .WriteOnly }}
+  readonly {{ .JSONName }}Set?: boolean;
+{{- end }}
 {{- end }}
 }
+{{ end }}
+{{- with perms .Proto }}
+export const permissions = [
+{{- range . }}
+  {{ printf "%q" . }},
+{{- end }}
+] as const;
+export type ScorixPermission = (typeof permissions)[number];
+{{ end }}
+{{- if .Proto.Roles }}
+export const roles = [
+{{- range .Proto.Roles }}
+  {{ printf "%q" .Name }},
+{{- end }}
+] as const;
+export type ScorixRole = (typeof roles)[number];
+
+export const rolePermissions: Record<ScorixRole, readonly ScorixPermission[]> = {
+{{- range .Proto.Roles }}
+  {{ printf "%q" .Name }}: [{{ range $i, $p := .Permissions }}{{ if $i }}, {{ end }}{{ printf "%q" $p }}{{ end }}],
+{{- end }}
+};
+{{ end }}
+{{- if .Proto.Superuser }}
+export const superuser = {{ printf "%q" .Proto.Superuser }};
 {{ end }}
 {{- if .HasMCP }}
 export interface ScorixMCPTool {

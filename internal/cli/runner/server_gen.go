@@ -53,7 +53,35 @@ type serverTool struct {
 	OutputSchema string
 }
 
-func ruleOf(rpc idl.RPC) string {
+var ruleWords = map[string]string{
+	"readonly": "Readonly", "idempotent": "Idempotent", "mutating": "Mutating", "destructive": "Destructive",
+	"allow": "Allow", "confirm": "Confirm", "deny": "Deny",
+}
+
+func ruleOf(rpc idl.RPC) string { return ruleText(rpc, "kernel") }
+
+func appRuleOf(pkg string, rpc idl.RPC) string { return ruleText(jsonFields(rpc), pkg) }
+
+func jsonFields(rpc idl.RPC) idl.RPC {
+	if rpc.Resource != nil {
+		rpc.Resource = &idl.ResourceRef{Type: rpc.Resource.Type, Field: idl.SnakeName(rpc.Resource.Field)}
+	}
+	if rpc.ListKey != "" {
+		rpc.ListKey = idl.SnakeName(rpc.ListKey)
+	}
+	return rpc
+}
+
+func importName(services []idl.Service, name string) string {
+	for _, svc := range services {
+		if svc.Package == name {
+			return "scorix" + name
+		}
+	}
+	return name
+}
+
+func ruleText(rpc idl.RPC, pkg string) string {
 	var parts []string
 	if rpc.Timeout > 0 {
 		parts = append(parts, fmt.Sprintf("Timeout: %d", rpc.Timeout.Nanoseconds()))
@@ -67,7 +95,67 @@ func ruleOf(rpc idl.RPC) string {
 	if rpc.Audit {
 		parts = append(parts, "Audit: true")
 	}
-	return "kernel.Rule{" + strings.Join(parts, ", ") + "}"
+	if rpc.Effect != "" {
+		parts = append(parts, "Effect: "+pkg+".Effect"+ruleWords[rpc.Effect])
+	}
+	if rpc.Agent != "" {
+		parts = append(parts, "Agent: "+pkg+".Agent"+ruleWords[rpc.Agent])
+	}
+	if rpc.Acr != "" {
+		parts = append(parts, fmt.Sprintf("Acr: %q", rpc.Acr))
+	}
+	if rpc.Anonymous {
+		parts = append(parts, "Anonymous: true")
+	}
+	if rpc.MaxAge > 0 {
+		parts = append(parts, fmt.Sprintf("MaxAge: %d", rpc.MaxAge.Nanoseconds()))
+	}
+	if rpc.Resource != nil {
+		parts = append(parts, fmt.Sprintf("Resource: %s.ResourceRef{Type: %q, Field: %q}", pkg, rpc.Resource.Type, rpc.Resource.Field))
+	}
+	if rpc.ResourceList != "" {
+		parts = append(parts, fmt.Sprintf("ResourceList: %q", rpc.ResourceList))
+	}
+	if rpc.ListKey != "" {
+		parts = append(parts, fmt.Sprintf("ListKey: %q", rpc.ListKey))
+	}
+	if rpc.HideDenied {
+		parts = append(parts, "HideDenied: true")
+	}
+	if rpc.FilterInHandler {
+		parts = append(parts, "FilterInHandler: true")
+	}
+	return pkg + ".Rule{" + strings.Join(parts, ", ") + "}"
+}
+
+func eventRuleOf(pkg string, rpc idl.RPC) string {
+	rpc = jsonFields(rpc)
+	parts := []string{fmt.Sprintf("Permission: %q", rpc.Permission)}
+	if rpc.Resource != nil {
+		parts = append(parts, fmt.Sprintf("Resource: %s.ResourceRef{Type: %q, Field: %q}", pkg, rpc.Resource.Type, rpc.Resource.Field))
+	}
+	return pkg + ".Rule{" + strings.Join(parts, ", ") + "}"
+}
+
+func permissionsOf(pf idl.File) []string {
+	var out []string
+	for _, r := range pf.Roles {
+		out = append(out, r.Permissions...)
+	}
+	for _, svc := range pf.Services {
+		for _, rpc := range svc.RPCs {
+			if rpc.Permission != "" {
+				out = append(out, rpc.Permission)
+			}
+		}
+		for _, ev := range svc.Events {
+			if ev.EventDir == "in" && ev.Permission != "" {
+				out = append(out, ev.Permission)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 type serverRoute struct {

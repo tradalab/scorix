@@ -10,6 +10,7 @@ type builtinModule struct {
 // The built-in modules whose New takes no arguments, by the name scorix.yaml keys them on
 // (the module's Name, so http and log differ from their packages).
 var builtinModules = map[string]builtinModule{
+	"account":      {"github.com/tradalab/scorix/module/account", "account"},
 	"appupdate":    {"github.com/tradalab/scorix/module/appupdate", "appupdate"},
 	"audio":        {"github.com/tradalab/scorix/module/audio", "audio"},
 	"biometric":    {"github.com/tradalab/scorix/module/biometric", "biometric"},

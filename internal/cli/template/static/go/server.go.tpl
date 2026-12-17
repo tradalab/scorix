@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 {{- end }}
 
+{{- if .Proto.Roles }}
+	"github.com/tradalab/scorix/authz"
+{{- end }}
 {{- if .HasList }}
 	"github.com/tradalab/scorix/data/page"
 {{- end }}
@@ -25,6 +28,18 @@ import (
 
 	pb "{{ .PB }}"
 )
+{{- if .Proto.Roles }}
+
+var Roles = []authz.Role{
+{{- range .Proto.Roles }}
+	{Name: {{ printf "%q" .Name }}, Permissions: []string{ {{- range $i, $p := .Permissions }}{{ if $i }}, {{ end }}{{ printf "%q" $p }}{{ end }}}{{ if .Description }}, Description: {{ printf "%q" .Description }}{{ end }}},
+{{- end }}
+}
+{{- end }}
+{{- if .Proto.Superuser }}
+
+const Superuser = {{ printf "%q" .Proto.Superuser }}
+{{- end }}
 {{ range $svc := .Services }}
 const {{ $svc.Name }}Path = "/{{ $.Proto.ProtoPackage }}.{{ $svc.Name }}/"
 

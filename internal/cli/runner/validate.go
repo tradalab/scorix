@@ -229,7 +229,7 @@ func validateCLI(root, protoRel string, cfg *ProjectConfig, pf protoFile, add fu
 	}
 	if src, err := os.ReadFile(filepath.Join(root, "main.go")); on && err == nil && !strings.Contains(string(src), "RunCLI(") {
 		add("warn", "cli", "main.go", "cli.enabled is on but main.go never calls app.RunCLI, so `<App> <command>` opens a window instead",
-			"before flag.Parse: if app.IsCLI(os.Args[1:], handler.CLIWords) { os.Exit(app.RunCLI(manifest, os.Args[1:], setup)) }")
+			"before flag.Parse: if app.IsCLI(os.Args[1:], handler.CLIWords) { os.Exit(app.RunCLI(manifest, os.Args[1:], setup, options)) }, options being what main passes app.New")
 	}
 	// main.go is written once, handler.go every time.
 	if src, err := os.ReadFile(filepath.Join(root, "main.go")); err == nil && commands == 0 && strings.Contains(string(src), "handler.CLIWords") {

@@ -99,13 +99,12 @@ func TestGenerateProto_Events(t *testing.T) {
 		}
 	}
 
-	// Events must NOT be registered as commands.
 	h := read("internal/handler/handler.go")
 	if !strings.Contains(h, `reg(a, "healthz:ping"`) {
 		t.Error("handler.go lost the ping command")
 	}
 	for _, banned := range []string{"healthz:tick", "console:note", "console:output"} {
-		if strings.Contains(h, banned) {
+		if strings.Contains(h, `reg(a, "`+banned+`"`) || strings.Contains(h, `RegisterServerStream(a, "`+banned+`"`) {
 			t.Errorf("handler.go registers event %q as a command", banned)
 		}
 	}

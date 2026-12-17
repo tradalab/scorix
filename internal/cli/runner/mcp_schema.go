@@ -39,7 +39,7 @@ func messageSchema(byName map[string]protoMessage, name string, closed bool, ope
 		if !ok {
 			s = messageSchema(byName, f.Type, closed, open, key)
 		}
-		props[key(f)] = orNull(f, shaped(f, s))
+		props[key(f)] = writeOnly(f, orNull(f, shaped(f, s)))
 	}
 	schema := map[string]any{"type": "object", "properties": props}
 	if closed {
@@ -83,6 +83,13 @@ const (
 	signedKey   = "^-?[0-9]+$"
 	unsignedKey = "^[0-9]+$"
 )
+
+func writeOnly(f protoField, s map[string]any) map[string]any {
+	if f.WriteOnly {
+		s["writeOnly"] = true
+	}
+	return s
+}
 
 func orNull(f protoField, s map[string]any) map[string]any {
 	if !f.Optional {
