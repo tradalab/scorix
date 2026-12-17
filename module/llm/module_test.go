@@ -32,7 +32,7 @@ type fakeCore struct {
 	events   []PullEvent
 }
 
-func (c *fakeCore) Register(name string, needs module.Permission, exec func(context.Context, json.RawMessage) (any, error)) {
+func (c *fakeCore) Register(name string, needs module.Permission, _ module.Access, exec func(context.Context, json.RawMessage) (any, error)) {
 	c.handlers[name] = exec
 	if c.needs == nil {
 		c.needs = map[string]module.Permission{}

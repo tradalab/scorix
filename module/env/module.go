@@ -22,9 +22,9 @@ func (m *EnvModule) Capability() string { return "env" }
 func (m *EnvModule) OnLoad(ctx *module.Context) error {
 	m.appName = ctx.AppName
 	m.appVersion = ctx.AppVersion
-	module.Expose(m, "Info", ctx.IPC)
-	module.Expose(m, "Language", ctx.IPC)
-	module.Expose(m, "SetLanguage", ctx.IPC)
+	module.Expose(m, "Info", ctx.IPC, module.Readonly())
+	module.Expose(m, "Language", ctx.IPC, module.Readonly())
+	module.Expose(m, "SetLanguage", ctx.IPC, module.AtDevice())
 	return nil
 }
 

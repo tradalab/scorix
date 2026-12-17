@@ -175,7 +175,7 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 		PermModels:    {"Pull", "CancelPull", "DeleteModel"},
 	} {
 		for _, name := range names {
-			module.Expose(m, name, ctx.IPC, module.Needs(needs))
+			module.Expose(m, name, ctx.IPC, module.Needs(needs), module.AtDevice())
 		}
 	}
 	return nil

@@ -1,3 +1,5 @@
+// Package singleinstance lets one process per id run at a time on a machine, and hands a later
+// launch's arguments to the one already running.
 package singleinstance
 
 import (
@@ -7,14 +9,14 @@ import (
 	"regexp"
 )
 
+// ErrAlreadyRunning is Acquire finding another process holding the id.
 var ErrAlreadyRunning = errors.New("singleinstance: another instance is already running")
 
+// Lock is held until Release or the process exits.
 type Lock struct {
 	release func()
 }
 
-// payload carries the secondary's argv to the primary, so a protocol or
-// file-type launch that hit a running instance still delivers its argument.
 func payload() []byte {
 	b, err := json.Marshal(os.Args[1:])
 	if err != nil {
@@ -31,6 +33,7 @@ func parsePayload(b []byte) []string {
 	return args
 }
 
+// Release lets another process take the id; calling it twice is harmless.
 func (l *Lock) Release() {
 	if l != nil && l.release != nil {
 		l.release()

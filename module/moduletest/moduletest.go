@@ -24,7 +24,7 @@ type handler struct {
 
 type core struct{ handlers map[string]handler }
 
-func (c *core) Register(name string, needs module.Permission, exec func(context.Context, json.RawMessage) (any, error)) {
+func (c *core) Register(name string, needs module.Permission, _ module.Access, exec func(context.Context, json.RawMessage) (any, error)) {
 	c.handlers[name] = handler{needs: needs, exec: exec}
 }
 

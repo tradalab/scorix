@@ -23,7 +23,7 @@ func (m *Module) Capability() string { return "review" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[review] loading (v%s)", m.Version()))
-	module.Expose(m, "Request", ctx.IPC)
+	module.Expose(m, "Request", ctx.IPC, module.AtDevice())
 	return nil
 }
 

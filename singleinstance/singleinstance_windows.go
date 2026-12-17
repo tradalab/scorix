@@ -11,6 +11,8 @@ import (
 
 const pipePrefix = `\\.\pipe\scorix.`
 
+// Acquire takes id for this process, or is ErrAlreadyRunning after passing this process's
+// arguments to the holder, whose onActivate gets them on its own goroutine.
 func Acquire(id string, onActivate func(args []string)) (*Lock, error) {
 	name := sanitize(id)
 	mutexName, err := windows.UTF16PtrFromString(`Local\scorix.` + name)
@@ -44,7 +46,7 @@ func Acquire(id string, onActivate func(args []string)) (*Lock, error) {
 			case <-time.After(20 * time.Millisecond):
 			}
 			if time.Now().After(deadline) {
-				_ = windows.CloseHandle(h) // give up waiting; the mutex still frees
+				_ = windows.CloseHandle(h)
 				return
 			}
 		}
@@ -82,7 +84,7 @@ func serve(name string, onActivate func(args []string), stop, done chan struct{}
 			continue
 		}
 		var n uint32
-		buf := make([]byte, 64*1024) // argv payload; connecting alone already means "activate"
+		buf := make([]byte, 64*1024)
 		_ = windows.ReadFile(h, buf, &n, nil)
 		_ = windows.CloseHandle(h)
 		if onActivate != nil {

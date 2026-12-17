@@ -33,8 +33,8 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	if err := ctx.Decode(&m.cfg); err != nil {
 		return fmt.Errorf("decode config: %w", err)
 	}
-	module.Expose(m, "ScanQR", ctx.IPC)
-	module.Expose(m, "ScanImage", ctx.IPC)
+	module.Expose(m, "ScanQR", ctx.IPC, module.AtDevice())
+	module.Expose(m, "ScanImage", ctx.IPC, module.AtDevice())
 	return nil
 }
 

@@ -38,10 +38,10 @@ func (m *ClipboardModule) OnLoad(ctx *module.Context) error {
 		return fmt.Errorf("decode config: %w", err)
 	}
 
-	module.Expose(m, "Read", ctx.IPC)
-	module.Expose(m, "Write", ctx.IPC)
-	module.Expose(m, "ReadImage", ctx.IPC)
-	module.Expose(m, "WriteImage", ctx.IPC)
+	module.Expose(m, "Read", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Write", ctx.IPC, module.AtDevice())
+	module.Expose(m, "ReadImage", ctx.IPC, module.AtDevice())
+	module.Expose(m, "WriteImage", ctx.IPC, module.AtDevice())
 
 	return nil
 }

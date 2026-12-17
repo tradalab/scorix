@@ -18,6 +18,7 @@ import (
 
 	"github.com/tradalab/scorix/fault"
 	ipc "github.com/tradalab/scorix/internal/ipc"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 )
 
@@ -78,7 +79,7 @@ const (
 	ExitInterrupted = 130
 )
 
-var cliKeywords = map[string]bool{"call": true, "help": true, "version": true, "--version": true, "--help": true, "cli": true}
+var cliKeywords = map[string]bool{"call": true, "help": true, "version": true, "--version": true, "--help": true, "cli": true, "admin": true}
 
 // IsCLI decides on the first word only, against a closed list: the same argv
 // also carries files and URLs the OS asks the app to open.
@@ -97,26 +98,38 @@ func IsCLI(args, words []string) bool {
 	return false
 }
 
-// RunCLI runs one command and returns the exit code. setup is what main does
-// between New and Run; no window is created.
-func RunCLI(manifest []byte, args []string, setup func(*App) error) int {
+// RunCLI runs one command and returns the exit code; no window is created. setup is what main does
+// between New and Run, and with is the Options main passes New (its Authz picks the admin's role),
+// manifest filling an empty Manifest.
+func RunCLI(manifest []byte, args []string, setup func(*App) error, with ...Options) int {
 	// Before New, since stdout is the command's output. Errors only: the start-up
 	// audit warns about the window's allowlist, noise to a command's reader.
 	logger.New(logger.Config{Level: "error", Format: "console", Output: "stderr"})
-	a, err := New(Options{Manifest: manifest})
+	var o Options
+	if len(with) > 0 {
+		o = with[0]
+	}
+	if o.Manifest == nil {
+		o.Manifest = manifest
+	}
+	return runCLIWith(o, args, setup, cliIO{in: os.Stdin, out: os.Stdout, err: os.Stderr, tty: isTerminal(os.Stdin)})
+}
+
+func runCLIWith(o Options, args []string, setup func(*App) error, cio cliIO) int {
+	a, err := New(o)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		_, _ = fmt.Fprintln(cio.err, "error:", err)
 		return ExitError
 	}
-	if !a.cfg.CLI.Enabled {
-		fmt.Fprintln(os.Stderr, "error: this build has no command line (cli.enabled is off in scorix.yaml)")
+	if !a.cfg.CLI.Enabled && (len(args) == 0 || args[0] != "admin") {
+		_, _ = fmt.Fprintln(cio.err, "error: this build has no command line (cli.enabled is off in scorix.yaml)")
 		return ExitDenied
 	}
 	if err := setup(a); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		_, _ = fmt.Fprintln(cio.err, "error:", err)
 		return ExitError
 	}
-	return a.runCLI(args, cliIO{in: os.Stdin, out: os.Stdout, err: os.Stderr, tty: isTerminal(os.Stdin)})
+	return a.runCLI(args, cio)
 }
 
 type cliIO struct {
@@ -132,6 +145,7 @@ type cliOpts struct {
 }
 
 func (a *App) runCLI(args []string, io cliIO) int {
+	a.sealAuth()
 	opts, words, rest, err := splitCLIArgs(args, a.cliByWords)
 	if err != nil {
 		fmt.Fprintln(io.err, "error:", err)
@@ -146,6 +160,8 @@ func (a *App) runCLI(args []string, io cliIO) int {
 	case "--version", "version":
 		fmt.Fprintf(io.out, "%s %s\n", a.cfg.App.Name, a.cfg.App.Version)
 		return ExitOK
+	case "admin":
+		return a.runAdmin(words[1:], io)
 	case "cli":
 		verb := ""
 		if len(words) > 1 {
@@ -258,7 +274,7 @@ func (a *App) cliInvoke(cmd CLICommand, opts cliOpts, body []byte, chunk func(js
 		return nil, ExitError
 	}
 	defer a.stopModules()
-	ctx, stop := signal.NotifyContext(context.WithValue(context.Background(), cliCallKey{}, true), os.Interrupt)
+	ctx, stop := signal.NotifyContext(caller(context.WithValue(context.Background(), cliCallKey{}, true), kernel.ViaCLI, LocalPrincipal()), os.Interrupt)
 	defer stop()
 	timeout := opts.timeout
 	if timeout == 0 {

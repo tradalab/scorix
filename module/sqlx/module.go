@@ -3,6 +3,7 @@ package sqlx
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite" // registers the default "sqlite" driver
 
+	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/module"
 )
@@ -186,12 +189,13 @@ type Module struct {
 	mu            sync.RWMutex
 }
 
-// New pre-registers the "sqlite" (modernc) driver; add others via RegisterDriver.
+// New pre-registers the "sqlite" (modernc) and "pgx" (Postgres) drivers; add others via RegisterDriver.
 func New(opts ...Option) *Module {
 	m := &Module{
 		drivers: make(map[string]DriverInitializer),
 	}
 	m.RegisterDriver("sqlite", defaultSqliteInit)
+	m.RegisterDriver("pgx", pgxInit)
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -216,6 +220,10 @@ func defaultSqliteInit(dsn string) (*sqlx.DB, error) {
 	return sqlx.Connect("sqlite", dsn)
 }
 
+func pgxInit(dsn string) (*sqlx.DB, error) {
+	return sqlx.Connect("pgx", dsn)
+}
+
 // RegisterDriver maps driver name (must match modules.sqlx.driver) to an opener; call before OnLoad.
 func (m *Module) RegisterDriver(name string, init DriverInitializer) {
 	m.mu.Lock()
@@ -231,6 +239,14 @@ func (m *Module) DB() *sqlx.DB {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.db
+}
+
+// SQL is the database/sql handle under DB, nil before OnLoad completes.
+func (m *Module) SQL() *sql.DB {
+	if db := m.DB(); db != nil {
+		return db.DB
+	}
+	return nil
 }
 
 // Returns an untyped nil when DB is nil - a *sqlx.DB(nil) boxed in Conn compares non-nil.
@@ -309,10 +325,10 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 		logger.Info(fmt.Sprintf("[sqlx] ran %d init script(s)", len(m.initScripts)))
 	}
 
-	module.Expose(m, "Query", ctx.IPC)
-	module.Expose(m, "Exec", ctx.IPC)
-	module.Expose(m, "Ping", ctx.IPC)
-	module.Expose(m, "Stats", ctx.IPC)
+	module.Expose(m, "Query", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Exec", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Ping", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Stats", ctx.IPC, module.AtDevice())
 
 	return nil
 }
@@ -377,15 +393,28 @@ func (m *Module) Exec(ctx context.Context, req SQLRequest) (*ExecResult, error) 
 	start := time.Now()
 	defer m.logSlow("Exec", req.SQL, start)
 
+	if strings.TrimSpace(req.SQL) == "" {
+		return nil, errNoStatement
+	}
 	res, err := db.ExecContext(ctx, req.SQL, req.Args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlx: exec: %w", err)
 	}
-	out := &ExecResult{}
+	return execResult(res)
+}
+
+var errNoStatement = fault.New(fault.CodeInvalid, "sqlx: exec: the SQL holds no statement")
+
+func execResult(res sql.Result) (out *ExecResult, err error) {
+	defer func() {
+		if recover() != nil {
+			out, err = nil, errNoStatement
+		}
+	}()
+	out = &ExecResult{}
 	if n, e := res.RowsAffected(); e == nil {
 		out.RowsAffected = n
 	}
-	// Postgres errors on LastInsertId - best-effort, leave 0.
 	if id, e := res.LastInsertId(); e == nil {
 		out.LastInsertID = id
 	}

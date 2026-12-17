@@ -30,6 +30,30 @@ type Registry struct {
 	rpcs map[string]rpcEntry
 
 	guards map[string]func(CmdFunc) CmdFunc
+	gate   Gate
+	reveal bool
+}
+
+// Gate runs every call by name through run, on every path into the Registry; it may refuse
+// the call by returning without running it. data is the call's request, nil for a client or
+// bidi stream, whose messages arrive after it is admitted.
+type Gate func(ctx context.Context, name string, data json.RawMessage, run func(context.Context) error) error
+
+// SetGate replaces the Gate; nil runs every call as asked.
+func (r *Registry) SetGate(g Gate) {
+	r.mu.Lock()
+	r.gate = g
+	r.mu.Unlock()
+}
+
+func (r *Registry) pass(ctx context.Context, name string, data json.RawMessage, run func(context.Context) error) error {
+	r.mu.RLock()
+	g := r.gate
+	r.mu.RUnlock()
+	if g == nil {
+		return run(ctx)
+	}
+	return g(ctx, name, data, run)
 }
 
 func NewRegistry() *Registry {
@@ -46,6 +70,17 @@ func (r *Registry) Command(name string, fn CmdFunc) {
 		fn = g(fn)
 	}
 	r.cmds[name] = fn
+	r.mu.Unlock()
+}
+
+// Remove drops the commands, events and rpcs names, as an Auth replaced before start registered them.
+func (r *Registry) Remove(names ...string) {
+	r.mu.Lock()
+	for _, name := range names {
+		delete(r.cmds, name)
+		delete(r.evts, name)
+		delete(r.rpcs, name)
+	}
 	r.mu.Unlock()
 }
 
@@ -121,14 +156,18 @@ func (r *Registry) Invoke(ctx context.Context, name string, data json.RawMessage
 	if !ok {
 		return nil, fmt.Errorf("no handler: %s", name)
 	}
-	res, err := fn(ctx, data, noopStream{})
+	var res any
+	err := r.pass(ctx, name, data, func(ctx context.Context) (err error) {
+		res, err = fn(ctx, data, noopStream{})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	if res == nil {
 		return nil, nil
 	}
-	return json.Marshal(res)
+	return r.encode(ctx, res)
 }
 
 type noopStream struct{}
@@ -149,7 +188,9 @@ func (r *Registry) InvokeStream(ctx context.Context, name string, req json.RawMe
 	if !found || e.arity != ServerStream {
 		return false, nil
 	}
-	return true, e.fn(ctx, &callStream{ctx: ctx, req: req, send: send})
+	return true, r.pass(ctx, name, req, func(ctx context.Context) error {
+		return e.fn(ctx, &callStream{ctx: ctx, req: req, send: func(v any) error { return send(r.outgoing(ctx, v)) }})
+	})
 }
 
 type callStream struct {

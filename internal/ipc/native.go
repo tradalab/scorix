@@ -62,6 +62,7 @@ type Dispatcher struct {
 	calls   map[string]*rawStream // active rpc calls, keyed by message id
 	client  ClientID
 	bound   bool
+	base    context.Context
 	closing bool // gates new in-flight work: no wg.Add after Close's wg.Wait
 
 	wg sync.WaitGroup // in-flight handlers; awaited by Close
@@ -104,13 +105,25 @@ func (d *Dispatcher) BindClient(id ClientID) {
 	d.mu.Unlock()
 }
 
+// BindContext gives every call on this connection ctx's values, such as who is calling;
+// ctx's deadline and cancellation are not carried.
+func (d *Dispatcher) BindContext(ctx context.Context) {
+	d.mu.Lock()
+	d.base = context.WithoutCancel(ctx)
+	d.mu.Unlock()
+}
+
 func (d *Dispatcher) handlerCtx() context.Context {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.bound {
-		return context.Background()
+	base := d.base
+	if base == nil {
+		base = context.Background()
 	}
-	return WithClient(context.Background(), d.client)
+	if !d.bound {
+		return base
+	}
+	return WithClient(base, d.client)
 }
 
 // Close cancels in-flight commands and awaits their handlers within ctx's
@@ -187,7 +200,7 @@ func (d *Dispatcher) openRPC(msg webview.Message) {
 	}
 
 	ctx, cancel := context.WithCancel(d.handlerCtx())
-	rs := newRawStream(msg.ID, msg.Name, ctx, d.emitErr)
+	rs := newRawStream(msg.ID, msg.Name, ctx, d.emitErr, d.reg.encode)
 	d.mu.Lock()
 	if d.closing { // no wg.Add after Close's wg.Wait
 		d.mu.Unlock()
@@ -200,6 +213,10 @@ func (d *Dispatcher) openRPC(msg webview.Message) {
 	d.mu.Unlock()
 	if len(msg.Data) > 0 { // open frame may carry the first client message
 		rs.push(msg.Data)
+	}
+	var request json.RawMessage
+	if e.arity == Unary || e.arity == ServerStream {
+		request = msg.Data
 	}
 
 	if traceIPC {
@@ -240,7 +257,10 @@ func (d *Dispatcher) openRPC(msg webview.Message) {
 					err = fault.Errorf(fault.CodeInternal, "handler panicked: %v", r)
 				}
 			}()
-			err = e.fn(ctx, rs)
+			err = d.reg.pass(ctx, msg.Name, request, func(ctx context.Context) error {
+				rs.ctx = ctx
+				return e.fn(ctx, rs)
+			})
 		}()
 		if traceIPC {
 			phase := "done"
@@ -315,7 +335,13 @@ func (d *Dispatcher) dispatchEvent(msg webview.Message) {
 		go func() {
 			defer d.wg.Done()
 			defer func() { _ = recover() }()
-			fn(d.handlerCtx(), msg.Data)
+			err := d.reg.pass(d.handlerCtx(), msg.Name, msg.Data, func(ctx context.Context) error {
+				fn(ctx, msg.Data)
+				return nil
+			})
+			if err != nil {
+				logger.Warn("ipc: an inbound event was refused", "event", msg.Name, "code", fault.CodeOf(err))
+			}
 		}()
 	}
 }
@@ -366,7 +392,7 @@ func (d *Dispatcher) dispatchCommand(msg webview.Message) {
 			cleanup()
 		}()
 
-		s := &stream{d: d, id: msg.ID, name: msg.Name}
+		s := &stream{d: d, ctx: ctx, id: msg.ID, name: msg.Name}
 		var res any
 		var err error
 		func() {
@@ -376,7 +402,10 @@ func (d *Dispatcher) dispatchCommand(msg webview.Message) {
 					res, err = nil, fault.Errorf(fault.CodeInternal, "handler panicked: %v", r)
 				}
 			}()
-			res, err = fn(ctx, msg.Data, s)
+			err = d.reg.pass(ctx, msg.Name, msg.Data, func(ctx context.Context) (err error) {
+				res, err = fn(ctx, msg.Data, s)
+				return err
+			})
 		}()
 		if traceIPC {
 			phase := "done"
@@ -392,7 +421,7 @@ func (d *Dispatcher) dispatchCommand(msg webview.Message) {
 			reply.State = "error"
 			applyError(&reply, err)
 		case res != nil:
-			if data, mErr := json.Marshal(res); mErr == nil {
+			if data, mErr := d.reg.encode(ctx, res); mErr == nil {
 				reply.Data = data
 			}
 		}
@@ -429,12 +458,13 @@ func (d *Dispatcher) emitErr(msg webview.Message) error {
 
 type stream struct {
 	d    *Dispatcher
+	ctx  context.Context
 	id   string
 	name string
 }
 
 func (s *stream) Chunk(v any) error {
-	data, err := json.Marshal(v)
+	data, err := s.d.reg.encode(s.ctx, v)
 	if err != nil {
 		return err
 	}

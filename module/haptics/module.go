@@ -25,9 +25,9 @@ func (m *Module) Capability() string { return "haptics" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[haptics] loading (v%s)", m.Version()))
-	module.Expose(m, "Impact", ctx.IPC)
-	module.Expose(m, "Notification", ctx.IPC)
-	module.Expose(m, "Selection", ctx.IPC)
+	module.Expose(m, "Impact", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Notification", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Selection", ctx.IPC, module.AtDevice())
 	return nil
 }
 

@@ -84,7 +84,7 @@ func TestAnAgentCallSaysWhoMadeIt(t *testing.T) {
 func TestAToolTheUserTurnedOffIsRefusedToTheAgentToo(t *testing.T) {
 	a, wiped := mcpApp(t, false)
 	wipe := agentTool(t, a, "wipe")
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:tool", json.RawMessage(`{"name":"wipe","enabled":false}`)); err != nil {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:tool", json.RawMessage(`{"name":"wipe","enabled":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	// Off the list as well as refused: a tool the model is told about and then

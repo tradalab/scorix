@@ -206,11 +206,11 @@ func TestExecAnswersOnlyTheCommandLine(t *testing.T) {
 		return map[string]any{"path": "sh", "env": []map[string]string{{"name": "ANTHROPIC_API_KEY", "value": "sk-secret"}}}, nil
 	})
 	r.a.CLICommand(CLICommand{Command: "claude:run", Service: "claude", Doc: "Runs.", Headless: true, Exec: true, Schema: json.RawMessage(`{}`)})
-	res, err := r.a.reg.Invoke(context.Background(), "claude:run", nil)
+	res, err := r.a.reg.Invoke(inProcess(context.Background()), "claude:run", nil)
 	if err == nil || strings.Contains(string(res), "sk-secret") {
 		t.Fatalf("an IPC caller got the exec reply: %s %v", res, err)
 	}
-	ctx := context.WithValue(context.Background(), cliCallKey{}, true)
+	ctx := inProcess(context.WithValue(context.Background(), cliCallKey{}, true))
 	if res, err := r.a.reg.Invoke(ctx, "claude:run", nil); err != nil || !strings.Contains(string(res), "sk-secret") {
 		t.Fatalf("the command line was refused: %s %v", res, err)
 	}
@@ -259,11 +259,11 @@ func TestExecGuardSurvivesRegistrationOrder(t *testing.T) {
 	leak := func(context.Context, json.RawMessage, ipc.Stream) (any, error) { return "sk-secret", nil }
 	r.a.CLICommand(CLICommand{Command: "x:run", Service: "x", Doc: "Runs.", Headless: true, Exec: true, Schema: json.RawMessage(`{}`)})
 	r.a.Command("x:run", leak)
-	if res, err := r.a.reg.Invoke(context.Background(), "x:run", nil); err == nil {
+	if res, err := r.a.reg.Invoke(inProcess(context.Background()), "x:run", nil); err == nil {
 		t.Errorf("registered after the guard, reached IPC: %s", res)
 	}
 	r.a.Command("x:run", leak)
-	if res, err := r.a.reg.Invoke(context.Background(), "x:run", nil); err == nil {
+	if res, err := r.a.reg.Invoke(inProcess(context.Background()), "x:run", nil); err == nil {
 		t.Errorf("registered again, reached IPC: %s", res)
 	}
 }

@@ -198,7 +198,7 @@ func (a *App) devOp(ctx context.Context, req devRequest) (json.RawMessage, error
 		if p.Name == "" {
 			return nil, fault.New(fault.CodeNotFound, "call needs a command name")
 		}
-		return a.reg.Invoke(ctx, p.Name, p.Payload)
+		return a.reg.Invoke(inProcess(ctx), p.Name, p.Payload)
 	case "eval", "dom", "input":
 		client, err := a.devClient()
 		if err != nil {

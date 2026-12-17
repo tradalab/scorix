@@ -32,15 +32,15 @@ func (m *Module) Capability() string { return "audio" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[audio] loading (v%s)", m.Version()))
-	module.Expose(m, "Load", ctx.IPC)
-	module.Expose(m, "Unload", ctx.IPC)
-	module.Expose(m, "Play", ctx.IPC)
-	module.Expose(m, "Stop", ctx.IPC)
-	module.Expose(m, "MusicPlay", ctx.IPC)
-	module.Expose(m, "MusicPause", ctx.IPC)
-	module.Expose(m, "MusicResume", ctx.IPC)
-	module.Expose(m, "MusicStop", ctx.IPC)
-	module.Expose(m, "MusicVolume", ctx.IPC)
+	module.Expose(m, "Load", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Unload", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Play", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Stop", ctx.IPC, module.AtDevice())
+	module.Expose(m, "MusicPlay", ctx.IPC, module.AtDevice())
+	module.Expose(m, "MusicPause", ctx.IPC, module.AtDevice())
+	module.Expose(m, "MusicResume", ctx.IPC, module.AtDevice())
+	module.Expose(m, "MusicStop", ctx.IPC, module.AtDevice())
+	module.Expose(m, "MusicVolume", ctx.IPC, module.AtDevice())
 	return nil
 }
 

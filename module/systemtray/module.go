@@ -54,9 +54,9 @@ func (m *SystemTrayModule) OnLoad(ctx *module.Context) error {
 		m.cfg.Tooltip = ctx.AppName
 	}
 
-	module.Expose(m, "SetIcon", ctx.IPC)
-	module.Expose(m, "SetTooltip", ctx.IPC)
-	module.Expose(m, "SetTitle", ctx.IPC)
+	module.Expose(m, "SetIcon", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SetTooltip", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SetTitle", ctx.IPC, module.AtDevice())
 
 	return nil
 }

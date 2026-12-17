@@ -37,17 +37,17 @@ func (m *DialogModule) OnLoad(ctx *module.Context) error {
 		return fmt.Errorf("decode config: %w", err)
 	}
 
-	module.Expose(m, "OpenFile", ctx.IPC)
-	module.Expose(m, "OpenFiles", ctx.IPC)
-	module.Expose(m, "OpenDirectory", ctx.IPC)
-	module.Expose(m, "SaveFile", ctx.IPC)
-	module.Expose(m, "Message", ctx.IPC)
-	module.Expose(m, "OpenFileData", ctx.IPC)
-	module.Expose(m, "SaveFileData", ctx.IPC)
-	module.Expose(m, "OpenFolder", ctx.IPC)
-	module.Expose(m, "WriteFolderFile", ctx.IPC)
-	module.Expose(m, "PickFile", ctx.IPC)
-	module.Expose(m, "RewriteFile", ctx.IPC)
+	module.Expose(m, "OpenFile", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenFiles", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenDirectory", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SaveFile", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Message", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenFileData", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SaveFileData", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenFolder", ctx.IPC, module.AtDevice())
+	module.Expose(m, "WriteFolderFile", ctx.IPC, module.AtDevice())
+	module.Expose(m, "PickFile", ctx.IPC, module.AtDevice())
+	module.Expose(m, "RewriteFile", ctx.IPC, module.AtDevice())
 
 	return nil
 }

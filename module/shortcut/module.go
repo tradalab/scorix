@@ -25,10 +25,10 @@ func (m *Module) Capability() string { return "shortcut" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[shortcut] loading (v%s)", m.Version()))
-	module.Expose(m, "Set", ctx.IPC)
-	module.Expose(m, "List", ctx.IPC)
-	module.Expose(m, "Remove", ctx.IPC)
-	module.Expose(m, "Launch", ctx.IPC)
+	module.Expose(m, "Set", ctx.IPC, module.AtDevice())
+	module.Expose(m, "List", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Remove", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Launch", ctx.IPC, module.AtDevice())
 	return nil
 }
 

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 )
 
@@ -278,7 +279,7 @@ func (a *App) handleCLIConn(srv *cliServer, conn net.Conn) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.WithValue(srv.ctx, cliCallKey{}, true))
+	ctx, cancel := context.WithCancel(caller(context.WithValue(srv.ctx, cliCallKey{}, true), kernel.ViaCLI, LocalPrincipal()))
 	defer cancel()
 	timeout := cmd.Timeout
 	if req.TimeoutMS > 0 {

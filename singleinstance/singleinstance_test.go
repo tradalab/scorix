@@ -44,7 +44,7 @@ func TestReleaseThenReacquire(t *testing.T) {
 		t.Fatalf("first Acquire: %v", err)
 	}
 	l.Release()
-	l.Release() // idempotent
+	l.Release()
 
 	l2, err := Acquire(testID(t), nil)
 	if err != nil {
@@ -84,7 +84,6 @@ func TestCrossProcess(t *testing.T) {
 	}
 	select {
 	case args := <-got:
-		// The secondary forwards its argv; the helper's carries the -test.run flag.
 		if !strings.Contains(strings.Join(args, " "), "-test.run") {
 			t.Fatalf("forwarded args = %v, want the helper's own argv", args)
 		}

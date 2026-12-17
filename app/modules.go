@@ -10,6 +10,7 @@ import (
 	"github.com/tradalab/scorix/config"
 	"github.com/tradalab/scorix/fault"
 	ipc "github.com/tradalab/scorix/internal/ipc"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/module"
 	"github.com/tradalab/scorix/webview"
@@ -107,6 +108,7 @@ func (a *App) startModules() error {
 		return nil
 	}
 	a.started = true
+	a.authSealed = true
 	defaults := a.defaultMods
 	a.mu.Unlock()
 	for _, m := range defaults {
@@ -184,6 +186,7 @@ func (a *App) resetStarted() {
 
 func (a *App) stopModules() {
 	a.stopDevControl()
+	a.closeAuth()
 	a.mods.StopAll()
 	a.mods.UnloadAll()
 }
@@ -195,23 +198,46 @@ type moduleCore struct {
 
 var _ module.Core = (*moduleCore)(nil)
 
-func (c *moduleCore) Register(name string, needs module.Permission, exec func(ctx context.Context, data json.RawMessage) (any, error)) {
+func (c *moduleCore) Register(name string, needs module.Permission, access module.Access, exec func(ctx context.Context, data json.RawMessage) (any, error)) {
 	c.app.permMu.Lock()
-	c.app.gated = append(c.app.gated, gatedHandler{topic: name, needs: needs})
+	c.app.gated = append(c.app.gated, gatedHandler{topic: name, needs: needs, atDevice: access.AtDevice})
 	c.app.permMu.Unlock()
+	if access.Permission != "" || access.Readonly {
+		rule := kernel.Rule{Permission: access.Permission}
+		if access.Readonly {
+			rule.Effect = kernel.EffectReadonly
+		}
+		c.app.Rule(name, rule)
+	}
 	c.reg.Command(name, func(ctx context.Context, data json.RawMessage, _ ipc.Stream) (any, error) {
+		if access.AtDevice {
+			if err := admitModuleAtDevice(ctx, name); err != nil {
+				return nil, err
+			}
+		}
 		// Asked every time: a handler registered before the manifest is applied
 		// would otherwise cache a decision made too early.
 		if !c.app.permittedIn(ctx, needs) {
 			return nil, fault.Errorf(fault.CodeDenied, "permission %q denied by security.allowlist", needs).
 				With("permission", string(needs))
 		}
-		return exec(ctx, data)
+		res, err := exec(ctx, data)
+		return postFiltered(ctx, res, err)
 	})
 }
 
+func admitModuleAtDevice(ctx context.Context, name string) error {
+	if _, named := kernel.PrincipalFrom(ctx); !named && kernel.ViaFrom(ctx) == kernel.ViaInternal {
+		return nil
+	}
+	if kernel.AtDevice(ctx) {
+		return nil
+	}
+	return fault.Errorf(fault.CodeDenied, "%s answers only the person at this device, through a window or the command line", name)
+}
+
 func (c *moduleCore) Invoke(ctx context.Context, name string, data json.RawMessage) (json.RawMessage, error) {
-	return c.reg.Invoke(ctx, name, data)
+	return c.reg.Invoke(inProcess(ctx), name, data)
 }
 
 func (c *moduleCore) Emit(_ context.Context, name string, data json.RawMessage) error {
@@ -226,6 +252,6 @@ func (c *moduleCore) Emit(_ context.Context, name string, data json.RawMessage) 
 		logger.Error("app: module emit marshal failed", "event", name, "err", err)
 		return err
 	}
-	c.app.broadcast(raw)
+	c.app.broadcast(raw, c.app.accessOf(name, data))
 	return nil
 }

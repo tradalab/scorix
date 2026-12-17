@@ -97,6 +97,12 @@ func TestRegisterDriverOverride(t *testing.T) {
 	if _, ok := m.drivers["sqlite"]; !ok {
 		t.Fatal("sqlite (modernc) driver not registered by default")
 	}
+	if _, ok := m.drivers["pgx"]; !ok {
+		t.Fatal("pgx (Postgres) driver not registered by default")
+	}
+	if dialects["pgx"] != "postgres" {
+		t.Fatalf("pgx migrates as %q, want postgres", dialects["pgx"])
+	}
 
 	called := false
 	m.RegisterDriver("mock", func(string) (*sqlx.DB, error) {
@@ -395,4 +401,14 @@ func TestWithDriverFillsTheGapBetweenDialectAndConnection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecOfNoStatementIsAnErrorNotAPanic(t *testing.T) {
+	withInMemoryDB(t, func(m *Module) {
+		for _, sql := range []string{"", "   ", "-- nothing"} {
+			if _, err := m.Exec(context.Background(), SQLRequest{SQL: sql}); err == nil {
+				t.Errorf("Exec(%q) succeeded, want an error naming the empty statement", sql)
+			}
+		}
+	})
 }

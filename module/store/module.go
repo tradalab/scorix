@@ -17,6 +17,13 @@ type Config struct {
 	Path string `json:"path"`
 }
 
+// The permissions a caller's role and credential must hold: PermRead for Get, Keys and All,
+// PermWrite for Set and Delete. The store is one file shared by every caller of the app.
+const (
+	PermRead  = "scorix.store.read"
+	PermWrite = "scorix.store.write"
+)
+
 type StoreModule struct {
 	mu       sync.RWMutex
 	data     map[string]interface{}
@@ -56,11 +63,11 @@ func (m *StoreModule) OnLoad(ctx *module.Context) error {
 		logger.Info(fmt.Sprintf("[store] loaded data from %s", m.filePath))
 	}
 
-	module.Expose(m, "Get", ctx.IPC)
-	module.Expose(m, "Set", ctx.IPC)
-	module.Expose(m, "Delete", ctx.IPC)
-	module.Expose(m, "Keys", ctx.IPC)
-	module.Expose(m, "All", ctx.IPC)
+	module.Expose(m, "Get", ctx.IPC, module.Requires(PermRead))
+	module.Expose(m, "Set", ctx.IPC, module.Requires(PermWrite))
+	module.Expose(m, "Delete", ctx.IPC, module.Requires(PermWrite))
+	module.Expose(m, "Keys", ctx.IPC, module.Requires(PermRead))
+	module.Expose(m, "All", ctx.IPC, module.Requires(PermRead))
 
 	return nil
 }

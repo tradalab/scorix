@@ -38,7 +38,7 @@ func (m *TemplateModule) OnLoad(ctx *module.Context) error {
 
 	// TODO: initialise your resources here.
 
-	module.Expose(m, "Hello", ctx.IPC) // -> "mod:template:Hello"
+	module.Expose(m, "Hello", ctx.IPC, module.Readonly())
 
 	logger.Info(fmt.Sprintf("[%s] loaded", m.Name()))
 	return nil

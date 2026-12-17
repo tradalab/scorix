@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -16,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,15 +26,18 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/tradalab/scorix/authz"
 	"github.com/tradalab/scorix/config"
 	"github.com/tradalab/scorix/diag"
 	"github.com/tradalab/scorix/internal/ipc"
 	"github.com/tradalab/scorix/internal/origin"
-	"github.com/tradalab/scorix/internal/singleinstance"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/menu"
 	"github.com/tradalab/scorix/module"
 	"github.com/tradalab/scorix/module/browser"
+	"github.com/tradalab/scorix/singleinstance"
+	"github.com/tradalab/scorix/webreq"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
 )
@@ -70,9 +72,36 @@ type Options struct {
 	// OpenExternal gets each URL a person clicked toward that a window kept out because it
 	// leaves the app's origin. Nil opens http, https and mailto in the system browser.
 	OpenExternal func(url string)
+
+	// WebHosts are the Host values web mode answers besides loopback, IP literals and the public
+	// origin: a name, name:port, *.domain, or * for any name behind a sign-in; SCORIX_WEB_HOSTS adds more.
+	WebHosts []string
+	// HSTS is the Strict-Transport-Security value sent on HTTPS responses; "" is SCORIX_WEB_HSTS,
+	// else max-age=31536000, and "off" sends none.
+	HSTS string
+
+	// WebInsecure lets web mode serve a non-loopback address with no WebToken, as
+	// SCORIX_WEB_INSECURE=1 does; without either RunWeb refuses to start there.
+	WebInsecure bool
+
+	// Policy decides each permission a command's Rule names; nil grants every permission.
+	Policy kernel.Policy
+	// Audit gets every call whose Rule sets Audit, refused ones too; nil writes an "audit" log line.
+	Audit kernel.Auditor
+	// Verify asks the person at the device to prove they are there, for unlock and local-bio
+	// step-up; nil uses the biometric prompt, which only Android has.
+	Verify func(ctx context.Context, reason string, allowPIN bool) error
+	// Authz turns on permission checks through an authz engine; see Authz.
+	Authz Authz
+	// Auth signs people in on the web, such as auth.New from github.com/tradalab/scorix/auth;
+	// nil gates web mode with WebToken alone.
+	Auth Auth
+	// Lifetimes sets how long core trusts a past check; zero fields keep the defaults.
+	Lifetimes Lifetimes
 }
 
 type App struct {
+	lock    *appLock
 	reg     *ipc.Registry
 	opts    Options
 	schemes map[string]fs.FS
@@ -97,6 +126,21 @@ type App struct {
 	winClose sync.WaitGroup          // per-window async Close goroutines (app mode)
 
 	sysHandlers map[window.RuntimeEvent][]func() // OnSystemEvent subscribers, registered pre-Run
+	rules       map[string]kernel.Rule
+	reqTypes    map[string]reflect.Type
+	eventRules  map[string]kernel.Rule
+
+	auth         Auth
+	authNames    *authNames
+	attaching    *authNames
+	authSealed   bool
+	authErr      error
+	authPrepared sync.Once
+	authzOnce    sync.Once
+	guarded      bool
+	people       bool
+	webPort      string
+	authorizer   atomic.Pointer[authz.Authorizer]
 
 	shortcuts   []shortcut
 	openURLFns  []func(string)
@@ -147,8 +191,10 @@ func (a *App) OnSystemEvent(evt window.RuntimeEvent, fn func()) {
 // goroutine, so one stalled client can't head-of-line-block the others (broadcast
 // drops to a full queue instead of blocking).
 type senderChan struct {
-	ch   chan []byte
+	ch   chan outbound
 	done chan struct{}
+	who  context.Context
+	seen map[string]seenDecision
 }
 
 var newDriver = defaultDriver // indirected so tests substitute the headless driver
@@ -194,6 +240,8 @@ func New(opts Options) (*App, error) {
 		wins:    map[ClientID]*AppWindow{},
 		cfg:     cfg,
 	}
+	a.reg.SetGate(a.gate)
+	a.registerAuthCommands()
 	a.registerWindowCommands()
 	a.registerLaunchCommand()
 	a.registerMCPCommands()
@@ -203,6 +251,17 @@ func New(opts Options) (*App, error) {
 	}
 	if opts.Security != nil {
 		a.cfg.Security = *opts.Security
+	}
+	a.reg.SetRevealSecrets(a.cfg.Security.RevealSecrets)
+	first := opts.Auth
+	if first == nil {
+		first = &tokenAuth{}
+	}
+	if err := a.attachAuth(first); err != nil {
+		return nil, err
+	}
+	if err := a.registerLock(); err != nil {
+		return nil, err
 	}
 	a.mods = module.NewManager(a.cfg, &moduleCore{reg: a.reg, app: a}, nil)
 	a.mods.SetRuntimeModules(runtimeModules)
@@ -361,8 +420,9 @@ func (a *App) grants(list config.Allowlist, p module.Permission) bool {
 // Kept so startup can name the handlers the manifest leaves denied: a missing
 // allowlist line is otherwise silent until someone clicks the button.
 type gatedHandler struct {
-	topic string
-	needs module.Permission
+	topic    string
+	needs    module.Permission
+	atDevice bool
 }
 
 // cspValue maps a symbolic security.csp to a header value; unrecognized = literal
@@ -384,11 +444,21 @@ func (a *App) Command(name string, fn ipc.CmdFunc) {
 	if strings.HasPrefix(name, "win:") || strings.HasPrefix(name, "mod:") {
 		logger.Warn("app: Command overrides a framework namespace", "name", name)
 	}
-	a.reg.Command(name, fn)
+	a.noteRegistered(name)
+	a.reg.Command(name, filteredCommand(fn))
+}
+
+func (a *App) noteRegistered(name string) {
+	a.mu.Lock()
+	a.noteAuthName(func(n *authNames) *[]string { return &n.commands }, name)
+	a.mu.Unlock()
 }
 
 // Event registers a one-way handler for scorix.emit from JS.
-func (a *App) Event(name string, fn ipc.EvtFunc) { a.reg.Event(name, fn) }
+func (a *App) Event(name string, fn ipc.EvtFunc) {
+	a.noteRegistered(name)
+	a.reg.Event(name, fn)
+}
 
 func (a *App) Serve(scheme string, fsys fs.FS) {
 	a.mu.Lock()
@@ -399,34 +469,36 @@ func (a *App) Serve(scheme string, fsys fs.FS) {
 // OnReady runs fn once the app is up (window shown / server listening).
 func (a *App) OnReady(fn func(*App)) { a.ready = append(a.ready, fn) }
 
-func (a *App) eventEnvelope(name string, data any) ([]byte, error) {
+func (a *App) eventEnvelope(name string, data any) ([]byte, json.RawMessage, error) {
 	payload, err := json.Marshal(data)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return json.Marshal(webview.Message{
+	msg, err := json.Marshal(webview.Message{
 		ID:    "go-" + strconv.FormatUint(a.seq.Add(1), 10),
 		Kind:  "event",
 		Name:  name,
 		State: "dispatch",
 		Data:  payload,
 	})
+	return msg, payload, err
 }
 
-// Emit broadcasts a one-way event to every connected frontend (scorix.on).
+// Emit broadcasts a one-way event to every connected frontend (scorix.on), or, when an
+// EventRule names a permission for it, to those whose caller holds it.
 func (a *App) Emit(name string, data any) {
-	msg, err := a.eventEnvelope(name, data)
+	msg, payload, err := a.eventEnvelope(name, data)
 	if err != nil {
 		logger.Error("app: emit marshal failed", "event", name, "err", err)
 		return
 	}
-	a.broadcast(msg)
+	a.broadcast(msg, a.accessOf(name, payload))
 }
 
 // EmitTo sends a one-way event to a single frontend, reporting whether it was
 // still connected. Prefer over Emit for per-request follow-ups.
 func (a *App) EmitTo(client ClientID, name string, data any) bool {
-	msg, err := a.eventEnvelope(name, data)
+	msg, payload, err := a.eventEnvelope(name, data)
 	if err != nil {
 		logger.Error("app: emitTo marshal failed", "event", name, "err", err)
 		return false
@@ -435,37 +507,35 @@ func (a *App) EmitTo(client ClientID, name string, data any) bool {
 	s, ok := a.senders[int(client)]
 	a.mu.Unlock()
 	if ok {
-		s.enqueue(msg) // outside the lock: a stalled client must not block sender add/remove
+		s.offer(outbound{msg: msg, access: a.accessOf(name, payload)})
 	}
 	return ok
 }
 
-func (a *App) broadcast(msg []byte) {
+func (a *App) broadcast(msg []byte, access eventAccess) {
 	a.mu.Lock()
 	chs := make([]*senderChan, 0, len(a.senders))
 	for _, s := range a.senders {
 		chs = append(chs, s)
 	}
 	a.mu.Unlock()
-	// Outside the lock: one stalled client must not freeze Emit nor block add/remove.
 	for _, s := range chs {
-		s.enqueue(msg)
+		s.offer(outbound{msg: msg, access: access})
 	}
 }
 
-// enqueue offers msg without blocking; a full queue (stalled client) drops it.
-func (s *senderChan) enqueue(msg []byte) {
+func (s *senderChan) enqueue(msg []byte) { s.offer(outbound{msg: msg}) }
+
+func (s *senderChan) offer(o outbound) {
 	select {
-	case s.ch <- msg:
+	case s.ch <- o:
 	default:
 		logger.Warn("app: dropped event - client outbound queue full")
 	}
 }
 
-// addSender registers write behind a per-client queue + drainer goroutine that
-// calls write in order until removeSender.
-func (a *App) addSender(write func([]byte)) int {
-	s := &senderChan{ch: make(chan []byte, 64), done: make(chan struct{})}
+func (a *App) addSenderAs(who context.Context, write func([]byte)) int {
+	s := &senderChan{ch: make(chan outbound, 64), done: make(chan struct{}), who: who}
 	a.mu.Lock()
 	a.sendSeq++
 	id := a.sendSeq
@@ -474,8 +544,10 @@ func (a *App) addSender(write func([]byte)) int {
 	go func() {
 		for {
 			select {
-			case b := <-s.ch:
-				write(b)
+			case o := <-s.ch:
+				if a.mayReceive(s, o.access) {
+					write(o.msg)
+				}
 			case <-s.done:
 				return
 			}
@@ -540,6 +612,9 @@ func (a *App) Run() error {
 		return err
 	}
 	defer a.stopModules()
+	if err := a.startAuthz(context.Background(), false); err != nil {
+		return err
+	}
 	// Before the modules stop: a tool call must not land on a torn-down database.
 	a.openMCP()
 	defer a.closeMCP()
@@ -670,8 +745,6 @@ func (a *App) Run() error {
 
 var upgrader = websocket.Upgrader{CheckOrigin: sameOrigin}
 
-// sameOrigin permits the /ipc upgrade only when Origin host matches Host (or is
-// absent - a non-browser client). Blocks cross-site WS hijacking.
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -681,7 +754,7 @@ func sameOrigin(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return strings.EqualFold(u.Host, r.Host)
+	return strings.EqualFold(u.Host, webreq.Of(r).Host)
 }
 
 // WebAddr is the resolved web listen address from config, defaulting to
@@ -698,20 +771,31 @@ func (a *App) WebAddr() string {
 	return fmt.Sprintf("%s:%d", host, port)
 }
 
-// warnWebExposure warns on the two ways web mode is left open: no Security config
-// (every capability allowed), and a non-loopback bind with no WebToken (all
-// network clients trusted) - otherwise an operator gets no signal.
-func (a *App) warnWebExposure(addr string) {
+func (a *App) warnWebExposure() {
 	if a.opts.Security == nil {
 		logger.Warn("scorix web: no security config - all module capabilities are allowed; ship a manifest with security.allowlist to gate them")
 	}
+}
+
+func (a *App) refuseOpenWeb(addr string) error {
 	host := addr
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		host = h
 	}
-	if !isLoopbackHost(host) && a.opts.WebToken == "" {
-		logger.Warn("scorix web: bound to a non-loopback host with no WebToken - every network client is trusted", "addr", addr)
+	if err := a.prepareAuth(); err != nil {
+		return err
 	}
+	a.mu.Lock()
+	guarded := a.guarded
+	a.mu.Unlock()
+	if isLoopbackHost(host) || guarded {
+		return nil
+	}
+	if a.opts.WebInsecure || os.Getenv("SCORIX_WEB_INSECURE") == "1" {
+		logger.Warn("scorix web: serving a non-loopback address with no sign-in - every network client is trusted", "addr", addr)
+		return nil
+	}
+	return fmt.Errorf("scorix web: %s is reachable from the network and nothing signs callers in; set a web token (Options.WebToken), a sign-in (SCORIX_WEB_LOCAL=1, SCORIX_WEB_PEERS, SCORIX_WEB_OIDC_ISSUER, SCORIX_WEB_HTPASSWD, SCORIX_WEB_PROXY_PRESET or SCORIX_WEB_TRUSTED_HEADER), or SCORIX_WEB_INSECURE=1 to serve it open on purpose", addr)
 }
 
 // isLoopbackHost reports whether host is loopback-only; empty or 0.0.0.0/:: (all
@@ -733,12 +817,32 @@ func (a *App) RunWeb(addr string) error {
 	if addr == "" {
 		addr = a.WebAddr()
 	}
-	a.warnWebExposure(addr)
+	a.warnWebExposure()
+	if err := a.refuseOpenWeb(addr); err != nil {
+		return err
+	}
+	if err := a.refuseUnnamedHosts(addr); err != nil {
+		return err
+	}
+	if _, port, err := net.SplitHostPort(addr); err == nil && port != "0" {
+		a.mu.Lock()
+		a.webPort = port
+		a.mu.Unlock()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if err := a.startModules(); err != nil {
 		return err
 	}
+	_ = a.startAuthz(ctx, true)
 	h := a.Handler()
 	defer a.stopModules()
+	if err := a.authFailure(); err != nil {
+		return err
+	}
+	if err := a.serveAuth(ctx, addr); err != nil {
+		return err
+	}
 	a.openCLI()
 	defer a.closeCLI()
 	for _, fn := range a.ready {
@@ -752,9 +856,6 @@ func (a *App) RunWeb(addr string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	// Without this a kill skips every defer and leaves the endpoint behind.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	srv.RegisterOnShutdown(a.closeWebSockets)
 	shutDone := make(chan struct{})
 	go func() {
@@ -795,46 +896,27 @@ func (a *App) waitWebSockets(limit time.Duration) {
 	}
 }
 
-const webTokenCookie = "scorix_token"
-
-// webAuthorized reports whether a request carries the configured token (cookie,
-// ?token=, or Bearer). No token configured authorizes every request.
-func (a *App) webAuthorized(r *http.Request) bool {
-	if a.opts.WebToken == "" {
-		return true
-	}
-	if c, err := r.Cookie(webTokenCookie); err == nil && a.tokenEqual(c.Value) {
-		return true
-	}
-	if q := r.URL.Query().Get("token"); q != "" && a.tokenEqual(q) {
-		return true
-	}
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") &&
-		a.tokenEqual(strings.TrimPrefix(h, "Bearer ")) {
-		return true
-	}
-	return false
-}
-
-// tokenEqual compares in constant time over fixed-size SHA-256 digests, so it
-// leaks neither the token's content nor its length (raw ConstantTimeCompare
-// returns early on a length mismatch).
-func (a *App) tokenEqual(candidate string) bool {
-	want := sha256.Sum256([]byte(a.opts.WebToken))
-	got := sha256.Sum256([]byte(candidate))
-	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
-}
-
 // Handler builds the web-mode HTTP handler (assets + /ipc WebSocket). Exposed for
 // mounting or httptest.
 func (a *App) Handler() http.Handler {
+	_ = a.prepareAuth()
 	_ = a.startModules()
+	_ = a.startAuthz(context.Background(), true)
 	fsys := a.rootFS()
+	a.mu.Lock()
+	port := a.webPort
+	a.mu.Unlock()
+	hosts, hsts, err := a.webGuard(port)
+	if err != nil {
+		a.failAuth(err)
+	}
 
 	mux := http.NewServeMux()
+	a.mountAuth(mux)
 	mux.HandleFunc("/ipc", func(w http.ResponseWriter, r *http.Request) {
-		if !a.webAuthorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		who, _, err := a.webCaller(r)
+		if err != nil {
+			refuseWeb(w, err)
 			return
 		}
 		c, err := upgrader.Upgrade(w, r, nil)
@@ -871,9 +953,10 @@ func (a *App) Handler() http.Handler {
 		}
 		d := ipc.NewDispatcher(a.reg, send)
 		d.SetReplyHandler(a.handleCallReply)
+		d.BindContext(who)
 		// Broadcast (Emit) shares this write mutex but ignores the per-write error;
 		// the rpc Send path propagates it.
-		id := a.addSender(func(b []byte) { _ = send(b) })
+		id := a.addSenderAs(who, func(b []byte) { _ = send(b) })
 		d.BindClient(ipc.ClientID(id))
 		// LIFO: removeSender (stop broadcasting) runs before Close (cancel+drain handlers).
 		defer func() {
@@ -883,16 +966,29 @@ func (a *App) Handler() http.Handler {
 		}()
 		defer a.removeSender(id)
 
+		gone := make(chan struct{})
+		defer close(gone)
+		touch := a.watchSession(r, who, gone, func() {
+			if b, err := json.Marshal(map[string]any{"kind": "event", "name": "sys:auth:expired"}); err == nil {
+				_ = send(b)
+			}
+			msg := websocket.FormatCloseMessage(closeSessionEnded, "the session has ended")
+			_ = c.WriteControl(websocket.CloseMessage, msg, time.Now().Add(time.Second))
+			_ = c.Close()
+		})
 		for {
 			_, raw, err := c.ReadMessage()
 			if err != nil {
+				return
+			}
+			if !touch() {
 				return
 			}
 			d.Handle(raw)
 		}
 	})
 	mux.Handle("/", a.assetHandler(fsys))
-	return mux
+	return guardHosts(hosts, hsts, mux)
 }
 
 // rootFS picks the web-root FS by the scheme in Options.URL.
@@ -920,22 +1016,24 @@ func (a *App) rootFS() fs.FS {
 
 func (a *App) assetHandler(fsys fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.webAuthorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		who, fresh, err := a.webCaller(r)
+		if err != nil {
+			a.refuseWebPage(w, r, err)
 			return
 		}
-		// First ?token= visit -> session cookie so later requests carry it.
-		if a.opts.WebToken != "" && r.URL.Query().Get("token") != "" {
-			http.SetCookie(w, &http.Cookie{
-				Name:     webTokenCookie,
-				Value:    a.opts.WebToken,
-				Path:     "/",
-				HttpOnly: true,
-				// Secure under TLS (direct or via a terminating proxy) so the token
-				// isn't sent on a downgraded path; off for loopback dev (r.TLS nil).
-				Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
-				SameSite: http.SameSiteStrictMode,
-			})
+		if fresh {
+			if err := a.startSession(w, r, who); err != nil {
+				refuseWeb(w, err)
+				return
+			}
+			clean := *r.URL
+			q := clean.Query()
+			q.Del("token")
+			clean.RawQuery = q.Encode()
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, clean.RequestURI(), http.StatusSeeOther)
+			return
 		}
 		if fsys == nil {
 			http.NotFound(w, r)

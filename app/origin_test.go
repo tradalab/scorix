@@ -3,6 +3,8 @@ package app
 import (
 	"net/http"
 	"testing"
+
+	"github.com/tradalab/scorix/webreq"
 )
 
 // sameOrigin gates the /ipc WebSocket upgrade - a CSRF defense. Verify the
@@ -33,5 +35,17 @@ func TestSameOrigin(t *testing.T) {
 				t.Fatalf("sameOrigin(host=%q, origin=%q) = %v, want %v", tc.host, tc.origin, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestTheOriginIsComparedWithTheHostTheProxyForwarded(t *testing.T) {
+	r := &http.Request{Host: "127.0.0.1:8080", Header: http.Header{"Origin": {"https://app.example.com"}}}
+	seen := webreq.With(r, webreq.View{Scheme: "https", Host: "app.example.com"})
+	if !sameOrigin(seen) {
+		t.Error("the public origin was refused behind a proxy that rewrites Host")
+	}
+	seen.Header.Set("Origin", "http://127.0.0.1:8080")
+	if sameOrigin(seen) {
+		t.Error("an origin naming the proxy's upstream passed as the public host")
 	}
 }

@@ -270,7 +270,7 @@ func TestRegisteringAHandlerWhileRequestsAreGated(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			core.Register(fmt.Sprintf("mod:demo:Late%d", i), "demo:read", func(context.Context, json.RawMessage) (any, error) {
+			core.Register(fmt.Sprintf("mod:demo:Late%d", i), "demo:read", module.Access{}, func(context.Context, json.RawMessage) (any, error) {
 				return "ok", nil
 			})
 		}()

@@ -308,7 +308,7 @@ func TestMCPCallCarriesItsIdentity(t *testing.T) {
 	if text != string(want) {
 		t.Errorf("through MCP the command saw %s", text)
 	}
-	direct, _ := a.reg.Invoke(context.Background(), "whoami", nil)
+	direct, _ := a.reg.Invoke(inProcess(context.Background()), "whoami", nil)
 	if !strings.Contains(string(direct), `"mcp":false`) {
 		t.Errorf("a call that did not come through MCP was marked as one: %s", direct)
 	}
@@ -359,7 +359,7 @@ func TestMCPToolSwitchTurnsOneToolOff(t *testing.T) {
 	open := relay(t, a.cfg)
 	open.initialize("claude-ai")
 
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:tool", json.RawMessage(`{"name":"sum","enabled":false}`)); err != nil {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:tool", json.RawMessage(`{"name":"sum","enabled":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	if text, isErr := toolText(t, open.call("tools/call", map[string]any{"name": "sum", "arguments": map[string]any{"a": 1, "b": 1}})); !isErr || !strings.Contains(text, fault.CodeDenied) {
@@ -373,7 +373,7 @@ func TestMCPToolSwitchTurnsOneToolOff(t *testing.T) {
 		}
 	}
 	for _, on := range []string{`{"enabled":false}`, `{"enabled":true}`} {
-		if _, err := a.reg.Invoke(context.Background(), "sys:mcp:enable", json.RawMessage(on)); err != nil {
+		if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:enable", json.RawMessage(on)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -382,7 +382,7 @@ func TestMCPToolSwitchTurnsOneToolOff(t *testing.T) {
 			t.Error("turning MCP off and on again switched a tool back on")
 		}
 	}
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:tool", json.RawMessage(`{"name":"nope","enabled":false}`)); fault.CodeOf(err) != fault.CodeNotFound {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:tool", json.RawMessage(`{"name":"nope","enabled":false}`)); fault.CodeOf(err) != fault.CodeNotFound {
 		t.Errorf("switching an unknown tool = %v, want not_found", err)
 	}
 }
@@ -604,7 +604,7 @@ func TestMCPSwitchStartsAndStopsTheSocket(t *testing.T) {
 	if mcpRunning(a) {
 		t.Fatal("open before the user switched it on")
 	}
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:enable", json.RawMessage(`{"enabled":true}`)); err != nil {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:enable", json.RawMessage(`{"enabled":true}`)); err != nil {
 		t.Fatal(err)
 	}
 	if !mcpRunning(a) || !mcpUserEnabled("") {
@@ -613,7 +613,7 @@ func TestMCPSwitchStartsAndStopsTheSocket(t *testing.T) {
 	c := relay(t, a.cfg)
 	c.call("initialize", nil)
 
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:enable", json.RawMessage(`{"enabled":false}`)); err != nil {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:enable", json.RawMessage(`{"enabled":false}`)); err != nil {
 		t.Fatal(err)
 	}
 	if mcpRunning(a) {
@@ -640,7 +640,7 @@ func TestMCPClientCommandSurvivesAnAppImageMount(t *testing.T) {
 func TestMCPSwitchRefusesAnAppThatOffersNothing(t *testing.T) {
 	a, _ := mcpApp(t, false)
 	a.cfg.MCP.Enabled = false
-	_, err := a.reg.Invoke(context.Background(), "sys:mcp:enable", json.RawMessage(`{"enabled":true}`))
+	_, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:enable", json.RawMessage(`{"enabled":true}`))
 	if fault.CodeOf(err) != fault.CodeDenied {
 		t.Fatalf("enable on an app without mcp.enabled = %v, want denied", err)
 	}
@@ -751,7 +751,7 @@ func TestMCPAsksBeforeANewProgramRunsAnything(t *testing.T) {
 
 	// Switching MCP off and on is how the user takes a Deny back.
 	for _, on := range []string{`{"enabled":false}`, `{"enabled":true}`} {
-		if _, err := a.reg.Invoke(context.Background(), "sys:mcp:enable", json.RawMessage(on)); err != nil {
+		if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:enable", json.RawMessage(on)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -873,7 +873,7 @@ func TestMCPRevokeEndsTheProgramsConnections(t *testing.T) {
 		t.Fatal("an approved program could not run sum")
 	}
 	revoke, _ := json.Marshal(map[string]string{"path": testClientPath})
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:revoke", revoke); err != nil {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:revoke", revoke); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -892,7 +892,7 @@ func TestMCPRevokeEndsTheProgramsConnections(t *testing.T) {
 	if _, isErr := toolText(t, fresh.call("tools/call", map[string]any{"name": "sum"})); !isErr || asks.Load() != 1 {
 		t.Errorf("after a revoke the program ran without being asked (asked %d times)", asks.Load())
 	}
-	if _, err := a.reg.Invoke(context.Background(), "sys:mcp:revoke", json.RawMessage(`{"path":"/nobody"}`)); fault.CodeOf(err) != fault.CodeNotFound {
+	if _, err := a.reg.Invoke(inProcess(context.Background()), "sys:mcp:revoke", json.RawMessage(`{"path":"/nobody"}`)); fault.CodeOf(err) != fault.CodeNotFound {
 		t.Errorf("revoking a program never allowed = %v, want not_found", err)
 	}
 }

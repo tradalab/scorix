@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ import (
 	"github.com/tradalab/scorix/internal/appimage"
 	"github.com/tradalab/scorix/internal/ipc"
 	"github.com/tradalab/scorix/internal/mcpcore"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/module"
 )
@@ -421,6 +423,7 @@ func (a *App) mcpRun(t MCPTool, s *mcpSession) func(context.Context, mcpcore.Arg
 			a.mcpRecord(call, shown, start, "denied", err)
 			return writeMCPError(out, err)
 		}
+		ctx = mcpCaller(ctx, call.Client, t.Destructive)
 		res, err := a.reg.Invoke(ctx, t.Command, payload)
 		if err != nil {
 			a.mcpRecord(call, shown, start, "error", err)
@@ -859,4 +862,25 @@ func (a *App) registerMCPCommands() {
 		}
 		return a.mcpStatus(), nil
 	})
+}
+
+func onBehalfOf(ctx context.Context) []kernel.Principal {
+	chain := kernel.ActFrom(ctx)
+	p, named := kernel.PrincipalFrom(ctx)
+	if !named {
+		p = LocalPrincipal()
+	}
+	if slices.Contains(chain, p) {
+		return chain
+	}
+	return append([]kernel.Principal{p}, chain...)
+}
+
+func mcpCaller(ctx context.Context, client string, confirmed bool) context.Context {
+	agent := kernel.Principal{Kind: kernel.Agent, ID: "mcp:" + cmp.Or(client, "unknown")}
+	ctx = kernel.WithAct(caller(ctx, kernel.ViaMCP, agent), append(onBehalfOf(ctx), agent))
+	if confirmed {
+		ctx = kernel.WithConfirmed(ctx)
+	}
+	return ctx
 }

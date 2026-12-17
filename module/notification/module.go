@@ -59,13 +59,13 @@ func (m *NotificationModule) OnLoad(ctx *module.Context) error {
 	}
 	subMu.Unlock()
 
-	module.Expose(m, "Notify", ctx.IPC)
-	module.Expose(m, "Schedule", ctx.IPC)
-	module.Expose(m, "Add", ctx.IPC)
-	module.Expose(m, "Cancel", ctx.IPC)
-	module.Expose(m, "Pending", ctx.IPC)
-	module.Expose(m, "Delivery", ctx.IPC)
-	module.Expose(m, "OpenSettings", ctx.IPC)
+	module.Expose(m, "Notify", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Schedule", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Add", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Cancel", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Pending", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Delivery", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenSettings", ctx.IPC, module.AtDevice())
 	return nil
 }
 

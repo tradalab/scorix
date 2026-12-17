@@ -102,7 +102,7 @@ func (a *App) agentRun(t MCPTool) func(context.Context, json.RawMessage) (string
 		if limit <= 0 {
 			limit = mcpcore.DefaultToolTimeout
 		}
-		ctx, cancel := context.WithTimeout(context.WithValue(ctx, mcpCallKey{}, call), limit)
+		ctx, cancel := context.WithTimeout(context.WithValue(mcpCaller(ctx, "assistant", t.Destructive), mcpCallKey{}, call), limit)
 		defer cancel()
 		res, err := a.invokeGuarded(ctx, t.Command, args)
 		if err != nil {

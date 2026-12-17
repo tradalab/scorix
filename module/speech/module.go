@@ -31,9 +31,9 @@ func (m *Module) Capability() string { return "speech" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[speech] loading (v%s)", m.Version()))
-	module.Expose(m, "Speak", ctx.IPC)
-	module.Expose(m, "Stop", ctx.IPC)
-	module.Expose(m, "Available", ctx.IPC)
+	module.Expose(m, "Speak", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Stop", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Available", ctx.IPC, module.AtDevice())
 	return nil
 }
 

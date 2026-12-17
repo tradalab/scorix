@@ -31,11 +31,11 @@ func (m *FSModule) OnLoad(ctx *module.Context) error {
 		m.appName = "scorix-app"
 	}
 
-	module.Expose(m, "ConfigDir", ctx.IPC)
-	module.Expose(m, "DataDir", ctx.IPC)
-	module.Expose(m, "CacheDir", ctx.IPC)
-	module.Expose(m, "LogDir", ctx.IPC)
-	module.Expose(m, "TempDir", ctx.IPC)
+	module.Expose(m, "ConfigDir", ctx.IPC, module.AtDevice())
+	module.Expose(m, "DataDir", ctx.IPC, module.AtDevice())
+	module.Expose(m, "CacheDir", ctx.IPC, module.AtDevice())
+	module.Expose(m, "LogDir", ctx.IPC, module.AtDevice())
+	module.Expose(m, "TempDir", ctx.IPC, module.AtDevice())
 
 	return nil
 }

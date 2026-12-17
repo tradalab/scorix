@@ -29,6 +29,11 @@ type HTTPModule struct {
 	cfg    Config
 	hosts  scope.Hosts
 	client *http.Client
+	lookup func(string) (module.Module, bool)
+}
+
+type authorizer interface {
+	Transport(base http.RoundTripper) http.RoundTripper
 }
 
 func New() *HTTPModule { return &HTTPModule{} }
@@ -55,7 +60,8 @@ func (m *HTTPModule) OnLoad(ctx *module.Context) error {
 			return nil
 		},
 	}
-	module.Expose(m, "Fetch", ctx.IPC)
+	m.lookup = ctx.Lookup
+	module.Expose(m, "Fetch", ctx.IPC, module.AtDevice())
 	return nil
 }
 
@@ -108,7 +114,7 @@ func (m *HTTPModule) Fetch(ctx context.Context, req FetchRequest) (*FetchRespons
 		hr.Header.Set(k, v)
 	}
 
-	resp, err := m.client.Do(hr)
+	resp, err := m.httpClient().Do(hr)
 	if err != nil {
 		return nil, fault.Wrap(fault.CodeUnavailable, err)
 	}
@@ -134,6 +140,24 @@ func (m *HTTPModule) Fetch(ctx context.Context, req FetchRequest) (*FetchRespons
 		out.Base64 = true
 	}
 	return out, nil
+}
+
+func (m *HTTPModule) httpClient() *http.Client {
+	if m.lookup == nil {
+		return m.client
+	}
+	mod, ok := m.lookup("account")
+	a, isAuth := mod.(authorizer)
+	if !ok || !isAuth {
+		return m.client
+	}
+	base := m.client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	c := *m.client
+	c.Transport = a.Transport(base)
+	return &c
 }
 
 func isTextual(contentType string) bool {

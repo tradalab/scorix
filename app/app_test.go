@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -157,8 +158,6 @@ func TestWebIPCRoundTrip(t *testing.T) {
 	}
 }
 
-// TestWebTokenGate: with Options.WebToken set, assets and /ipc require the
-// token; presenting it via ?token= sets the session cookie.
 func TestWebTokenGate(t *testing.T) {
 	a, err := New(Options{URL: "scorix://app/index.html", WebToken: "s3cret"})
 	if err != nil {
@@ -190,33 +189,32 @@ func TestWebTokenGate(t *testing.T) {
 		t.Fatalf("asset with wrong token: status=%d, want 401", res2.StatusCode)
 	}
 
-	// 3. Correct token -> 200 + session cookie.
-	res3, err := ts.Client().Get(ts.URL + "/?token=s3cret")
+	noFollow := ts.Client()
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res3, err := noFollow.Get(ts.URL + "/?token=s3cret&tab=2")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res3.Body.Close()
-	if res3.StatusCode != 200 {
-		t.Fatalf("asset with token: status=%d, want 200", res3.StatusCode)
+	if res3.StatusCode != http.StatusSeeOther || res3.Header.Get("Location") != "/?tab=2" || res3.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("asset with token: status=%d location=%q, want a redirect that drops the token", res3.StatusCode, res3.Header.Get("Location"))
 	}
-	var cookie string
+	var kept *http.Cookie
 	for _, c := range res3.Cookies() {
 		if c.Name == webTokenCookie {
-			cookie = c.Value
+			kept = c
 		}
 	}
-	if cookie != "s3cret" {
-		t.Fatalf("session cookie not set, got %q", cookie)
+	if kept == nil || kept.Value != "s3cret" || !kept.HttpOnly || kept.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("token cookie not set as HttpOnly and SameSite strict: %v", res3.Cookies())
 	}
 
-	// 4. /ipc with cookie (and with Bearer header) -> upgrade succeeds.
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ipc"
-	hdr := map[string][]string{"Cookie": {webTokenCookie + "=s3cret"}}
-	c1, _, err := websocket.DefaultDialer.Dial(wsURL, hdr)
+	c1, _, err := websocket.DefaultDialer.Dial(wsURL, map[string][]string{"Cookie": {webTokenCookie + "=s3cret"}})
 	if err != nil {
-		t.Fatalf("ws with cookie: %v", err)
+		t.Fatalf("ws with the token cookie: %v", err)
 	}
-	c1.Close()
+	_ = c1.Close()
 	c2, _, err := websocket.DefaultDialer.Dial(wsURL, map[string][]string{"Authorization": {"Bearer s3cret"}})
 	if err != nil {
 		t.Fatalf("ws with bearer: %v", err)

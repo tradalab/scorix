@@ -12,25 +12,23 @@ import (
 	"time"
 )
 
-// sun_path holds 104 bytes on darwin and 108 on Linux, and a macOS $TMPDIR eats
-// ~49 of them, so an over-long identifier turns Listen into an opaque
-// "bind: invalid argument".
 const maxSockPath = 100
 
 func sockPath(name string) string {
-	dir := os.Getenv("XDG_RUNTIME_DIR") // per-user tmpfs on Linux desktops
+	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		dir = os.TempDir() // per-user $TMPDIR on macOS
+		dir = os.TempDir()
 	}
 	p := filepath.Join(dir, "scorix-"+name+".sock")
 	if len(p) <= maxSockPath {
-		return p // readable: `ls $TMPDIR` should say which app holds the lock
+		return p
 	}
-	// Hash, never truncate - two identifiers sharing a prefix must not share a lock.
 	sum := sha256.Sum256([]byte(name))
 	return filepath.Join(dir, "scorix-"+hex.EncodeToString(sum[:8])+".sock")
 }
 
+// Acquire takes id for this process, or is ErrAlreadyRunning after passing this process's
+// arguments to the holder, whose onActivate gets them on its own goroutine.
 func Acquire(id string, onActivate func(args []string)) (*Lock, error) {
 	name := sanitize(id)
 	sock := sockPath(name)
@@ -71,7 +69,7 @@ func Acquire(id string, onActivate func(args []string)) (*Lock, error) {
 		for {
 			c, aerr := ln.Accept()
 			if aerr != nil {
-				return // listener closed by Release
+				return
 			}
 			buf := make([]byte, 64*1024)
 			n, _ := c.Read(buf)

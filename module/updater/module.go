@@ -127,16 +127,16 @@ func (m *UpdaterModule) OnLoad(ctx *module.Context) error {
 	}
 
 	m.ipc = ctx.IPC
-	module.Expose(m, "CheckForUpdate", ctx.IPC)
-	module.Expose(m, "CheckNow", ctx.IPC)
-	module.Expose(m, "FullUpdate", ctx.IPC)
-	module.Expose(m, "DownloadUpdate", ctx.IPC)
-	module.Expose(m, "InstallUpdate", ctx.IPC)
-	module.Expose(m, "InstallOnQuit", ctx.IPC)
-	module.Expose(m, "Cancel", ctx.IPC)
-	module.Expose(m, "SkipVersion", ctx.IPC)
-	module.Expose(m, "SetChannel", ctx.IPC)
-	module.Expose(m, "Channel", ctx.IPC)
+	module.Expose(m, "CheckForUpdate", ctx.IPC, module.AtDevice())
+	module.Expose(m, "CheckNow", ctx.IPC, module.AtDevice())
+	module.Expose(m, "FullUpdate", ctx.IPC, module.AtDevice())
+	module.Expose(m, "DownloadUpdate", ctx.IPC, module.AtDevice())
+	module.Expose(m, "InstallUpdate", ctx.IPC, module.AtDevice())
+	module.Expose(m, "InstallOnQuit", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Cancel", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SkipVersion", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SetChannel", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Channel", ctx.IPC, module.AtDevice())
 
 	return nil
 }

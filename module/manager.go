@@ -155,6 +155,7 @@ func (m *Manager) Load(name string) error {
 	}
 	ctx := newContext(name, m.ipcCore, appName, m.cfg.App.Version, m.cfg.App.Identifier, protocol,
 		dataDir(appName), m.moduleSectionCfg(name), m.moduleFileCfg(name), m.appCtrl)
+	ctx.Lookup = m.Get
 
 	if err := safeOnLoad(mod, ctx); err != nil {
 		return fmt.Errorf("module %s OnLoad: %w", name, err)

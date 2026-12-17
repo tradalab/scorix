@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ipc "github.com/tradalab/scorix/internal/ipc"
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/window"
 )
 
@@ -173,9 +174,11 @@ func (a *App) attachWindow(rt window.Runtime, opts window.Options, name string) 
 	}
 	d := ipc.NewDispatcher(a.reg, send)
 	d.SetReplyHandler(a.handleCallReply)
+	local := caller(context.Background(), kernel.ViaIPC, LocalPrincipal())
+	d.BindContext(local)
 	view.OnMessage(d.Handle)
 	b := &ipc.NativeBridge{Dispatcher: d}
-	sid := a.addSender(func(raw []byte) { _ = send(raw) })
+	sid := a.addSenderAs(local, func(raw []byte) { _ = send(raw) })
 	b.BindClient(ipc.ClientID(sid))
 	aw := &AppWindow{Window: w, Client: ipc.ClientID(sid), app: a, name: name}
 	a.mu.Lock()

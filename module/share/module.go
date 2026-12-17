@@ -24,7 +24,7 @@ func (m *Module) Capability() string { return "share" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[share] loading (v%s)", m.Version()))
-	module.Expose(m, "Share", ctx.IPC)
+	module.Expose(m, "Share", ctx.IPC, module.AtDevice())
 	return nil
 }
 

@@ -23,9 +23,9 @@ func (m *Module) Capability() string { return "widget" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[widget] loading (v%s)", m.Version()))
-	module.Expose(m, "SetTimeline", ctx.IPC)
-	module.Expose(m, "RequestPin", ctx.IPC)
-	module.Expose(m, "SetTheme", ctx.IPC)
+	module.Expose(m, "SetTimeline", ctx.IPC, module.AtDevice())
+	module.Expose(m, "RequestPin", ctx.IPC, module.AtDevice())
+	module.Expose(m, "SetTheme", ctx.IPC, module.AtDevice())
 	return nil
 }
 

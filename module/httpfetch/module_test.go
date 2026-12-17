@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/module"
 	"github.com/tradalab/scorix/module/moduletest"
 )
 
@@ -88,5 +89,33 @@ func TestAStarAllowsEveryHostLikeEveryOtherScope(t *testing.T) {
 	m, ts := newTestModule(t, "*")
 	if _, err := m.Fetch(context.Background(), FetchRequest{URL: ts.URL + "/json"}); err != nil {
 		t.Fatalf(`modules.http.allow: ["*"] refused a host: %v`, err)
+	}
+}
+
+type probe struct{}
+
+func (probe) Name() string                 { return "account" }
+func (probe) OnLoad(*module.Context) error { return nil }
+func (probe) Transport(base http.RoundTripper) http.RoundTripper {
+	return roundTrip(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.Header.Set("X-Probe", "from-account")
+		return base.RoundTrip(r)
+	})
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFetchGoesThroughTheAccountModuleWhenOneIsRegistered(t *testing.T) {
+	m, ts := newTestModule(t, "SELF")
+	m.lookup = func(name string) (module.Module, bool) { return probe{}, name == "account" }
+	resp, err := m.Fetch(context.Background(), FetchRequest{URL: ts.URL + "/json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Body, "from-account") {
+		t.Fatalf("the account transport was skipped: %+v", resp)
 	}
 }

@@ -69,6 +69,7 @@ type rawStream struct {
 	name string
 	ctx  context.Context
 	send func(webview.Message) error
+	enc  func(context.Context, any) (json.RawMessage, error)
 
 	mu       sync.Mutex
 	queue    [][]byte
@@ -84,8 +85,8 @@ func (s *rawStream) Sent() int {
 	return s.sent
 }
 
-func newRawStream(id, name string, ctx context.Context, send func(webview.Message) error) *rawStream {
-	return &rawStream{id: id, name: name, ctx: ctx, send: send, sig: make(chan struct{}, 1)}
+func newRawStream(id, name string, ctx context.Context, send func(webview.Message) error, enc func(context.Context, any) (json.RawMessage, error)) *rawStream {
+	return &rawStream{id: id, name: name, ctx: ctx, send: send, enc: enc, sig: make(chan struct{}, 1)}
 }
 
 // push enqueues a client->server message; runs on the dispatcher read loop, so
@@ -153,7 +154,7 @@ func (s *rawStream) Send(v any) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	data, err := json.Marshal(v)
+	data, err := s.enc(s.ctx, v)
 	if err != nil {
 		return err
 	}

@@ -24,9 +24,9 @@ func (m *Module) Capability() string { return "appupdate" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[appupdate] loading (v%s)", m.Version()))
-	module.Expose(m, "Check", ctx.IPC)
-	module.Expose(m, "Start", ctx.IPC)
-	module.Expose(m, "Complete", ctx.IPC)
+	module.Expose(m, "Check", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Start", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Complete", ctx.IPC, module.AtDevice())
 	return nil
 }
 

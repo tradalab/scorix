@@ -32,6 +32,8 @@ type Context struct {
 	FirstProtocol string
 	DataDir       string
 	App           AppController // nil in web/server mode
+	// Lookup finds another registered module, loaded or not; call it per use, not in OnLoad.
+	Lookup func(name string) (Module, bool)
 
 	name        string
 	read        bool

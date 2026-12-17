@@ -57,11 +57,16 @@ func (s Sink[Out]) Context() context.Context { return s.raw.Context() }
 func (s Sink[Out]) Client() (ClientID, bool) { return s.raw.Client() }
 
 // RPC registers a raw v2 handler. Codegen calls the typed helpers instead.
-func (a *App) RPC(name string, arity Arity, fn ipc.Handler) { a.reg.RPC(name, arity, fn) }
+func (a *App) RPC(name string, arity Arity, fn ipc.Handler) {
+	a.noteRegistered(name)
+	a.reg.RPC(name, arity, filteredRPC(fn))
+}
 
 // RegisterUnary adapts func(ctx,*Req)(*Res,error) onto the streaming runtime.
 func RegisterUnary[Req any, Res any](a *App, name string, fn func(context.Context, *Req) (*Res, error)) {
-	a.reg.RPC(name, ipc.Unary, func(ctx context.Context, raw ipc.RawStream) error {
+	a.RequestType(name, (*Req)(nil))
+	a.noteRegistered(name)
+	a.reg.RPC(name, ipc.Unary, filteredRPC(func(ctx context.Context, raw ipc.RawStream) error {
 		s := &Stream[Req, Res]{raw: raw}
 		req, err := s.Recv()
 		if err != nil && err != io.EOF {
@@ -75,13 +80,15 @@ func RegisterUnary[Req any, Res any](a *App, name string, fn func(context.Contex
 			return s.Send(res)
 		}
 		return nil
-	})
+	}))
 }
 
 // RegisterServerStream registers a 1->N handler (one request, then Sink pushes).
 // The only streaming arity codegen emits; the open frame carries the request.
 func RegisterServerStream[Req any, Out any](a *App, name string, fn func(context.Context, *Req, Sink[Out]) error) {
-	a.reg.RPC(name, ipc.ServerStream, func(ctx context.Context, raw ipc.RawStream) error {
+	a.RequestType(name, (*Req)(nil))
+	a.noteRegistered(name)
+	a.reg.RPC(name, ipc.ServerStream, filteredRPC(func(ctx context.Context, raw ipc.RawStream) error {
 		raw0, err := raw.Recv()
 		if err != nil && err != io.EOF {
 			return err
@@ -93,13 +100,14 @@ func RegisterServerStream[Req any, Out any](a *App, name string, fn func(context
 			}
 		}
 		return fn(ctx, &req, Sink[Out]{raw: raw})
-	})
+	}))
 }
 
 // RegisterDuplex wires the N<->N arity by hand (NOT emitted by codegen); use only
 // when a real duplex consumer justifies the open/data/end client framing.
 func RegisterDuplex[In any, Out any](a *App, name string, fn func(context.Context, *Stream[In, Out]) error) {
-	a.reg.RPC(name, ipc.BiDi, func(ctx context.Context, raw ipc.RawStream) error {
+	a.noteRegistered(name)
+	a.reg.RPC(name, ipc.BiDi, filteredRPC(func(ctx context.Context, raw ipc.RawStream) error {
 		return fn(ctx, &Stream[In, Out]{raw: raw})
-	})
+	}))
 }

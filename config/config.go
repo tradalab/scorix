@@ -111,6 +111,16 @@ type SandboxConfig struct {
 	WebviewSandbox  *bool                    `yaml:"webview_sandbox" json:"webview_sandbox"`
 	Windows         map[string]WindowSandbox `yaml:"windows" json:"windows"`
 	Allowlist       Allowlist                `yaml:"allowlist" json:"allowlist"`
+	Lock            *LockConfig              `yaml:"lock" json:"lock"`
+	RevealSecrets   bool                     `yaml:"reveal_secrets" json:"reveal_secrets"`
+}
+
+// LockConfig locks the app after Idle, a Go duration such as "5m", and on return from the
+// background when OnResume; Method os also takes the device PIN, biometric does not.
+type LockConfig struct {
+	Idle     string `yaml:"idle" json:"idle"`
+	OnResume bool   `yaml:"on_resume" json:"on_resume"`
+	Method   string `yaml:"method" json:"method" validate:"omitempty,oneof=biometric os"`
 }
 
 func (c *Config) Validate() error {

@@ -11,7 +11,7 @@ import (
 // passed in rather than parsed out of name, because a topic says which module
 // answers, not what the answer does.
 type Core interface {
-	Register(name string, needs Permission, exec func(ctx context.Context, data json.RawMessage) (any, error))
+	Register(name string, needs Permission, access Access, exec func(ctx context.Context, data json.RawMessage) (any, error))
 	Invoke(ctx context.Context, name string, data json.RawMessage) (json.RawMessage, error)
 	Emit(ctx context.Context, name string, data json.RawMessage) error
 }
@@ -30,8 +30,17 @@ func (m *ModuleIPC) topic(name string) string {
 	return fmt.Sprintf("mod:%s:%s", m.moduleName, name)
 }
 
-func (m *ModuleIPC) Handle(name string, needs Permission, exec func(context.Context, json.RawMessage) (any, error)) {
-	m.core.Register(m.topic(name), needs, exec)
+func (m *ModuleIPC) Handle(name string, needs Permission, access Access, exec func(context.Context, json.RawMessage) (any, error)) {
+	m.core.Register(m.topic(name), needs, access, exec)
+}
+
+// Access is who may call one handler, decided per caller where needs is decided per app.
+// Permission must be held by the caller's role and credential; Readonly marks a call that
+// changes nothing; AtDevice admits only the person at this device, by window or command line.
+type Access struct {
+	Permission string
+	Readonly   bool
+	AtDevice   bool
 }
 
 func (m *ModuleIPC) Invoke(ctx context.Context, name string, payload any) (json.RawMessage, error) {

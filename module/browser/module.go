@@ -50,9 +50,9 @@ func (m *BrowserModule) OnLoad(ctx *module.Context) error {
 	m.paths = paths
 	logger.Info("[browser] " + paths.String())
 
-	module.Expose(m, "OpenUrl", ctx.IPC)
-	module.Expose(m, "RevealPath", ctx.IPC)
-	module.Expose(m, "OpenPath", ctx.IPC)
+	module.Expose(m, "OpenUrl", ctx.IPC, module.AtDevice())
+	module.Expose(m, "RevealPath", ctx.IPC, module.AtDevice())
+	module.Expose(m, "OpenPath", ctx.IPC, module.AtDevice())
 
 	return nil
 }

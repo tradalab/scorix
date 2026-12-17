@@ -27,10 +27,10 @@ func (m *Module) Capability() string { return "recorder" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[recorder] loading (v%s)", m.Version()))
-	module.Expose(m, "Start", ctx.IPC)
-	module.Expose(m, "Stop", ctx.IPC)
-	module.Expose(m, "Cancel", ctx.IPC)
-	module.Expose(m, "Status", ctx.IPC)
+	module.Expose(m, "Start", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Stop", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Cancel", ctx.IPC, module.AtDevice())
+	module.Expose(m, "Status", ctx.IPC, module.AtDevice())
 	return nil
 }
 

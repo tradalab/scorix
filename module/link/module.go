@@ -24,7 +24,7 @@ func (m *Module) Capability() string { return "link" }
 
 func (m *Module) OnLoad(ctx *module.Context) error {
 	logger.Info(fmt.Sprintf("[link] loading (v%s)", m.Version()))
-	module.Expose(m, "Launch", ctx.IPC)
+	module.Expose(m, "Launch", ctx.IPC, module.AtDevice())
 	return nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tradalab/scorix/module/account"
 	"github.com/tradalab/scorix/module/appupdate"
 	"github.com/tradalab/scorix/module/audio"
 	"github.com/tradalab/scorix/module/biometric"
@@ -44,6 +45,7 @@ import (
 	"github.com/tradalab/scorix/module/systemtray"
 	"github.com/tradalab/scorix/module/updater"
 	"github.com/tradalab/scorix/module/widget"
+	"github.com/tradalab/scorix/oauth"
 )
 
 // Dir is the package's directory under module/; Name is what mod:<name>: carries. llm is left
@@ -53,6 +55,10 @@ var Modules = []struct {
 	Type      reflect.Type
 	Events    []Event
 }{
+	{"account", "account", reflect.TypeFor[*account.Module](), []Event{
+		{"changed", reflect.TypeFor[[]account.Account]()},
+		{"deviceCode", reflect.TypeFor[oauth.DeviceCode]()},
+	}},
 	{"appupdate", "appupdate", reflect.TypeFor[*appupdate.Module](), []Event{
 		{"downloaded", reflect.TypeFor[appupdate.Downloaded]()},
 	}},

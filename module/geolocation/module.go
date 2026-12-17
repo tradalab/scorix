@@ -33,7 +33,7 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	if err := ctx.Decode(&m.cfg); err != nil {
 		return fmt.Errorf("decode config: %w", err)
 	}
-	module.Expose(m, "Current", ctx.IPC)
+	module.Expose(m, "Current", ctx.IPC, module.AtDevice())
 	return nil
 }
 

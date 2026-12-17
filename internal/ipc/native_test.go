@@ -3,11 +3,14 @@ package ipc_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/internal/driver/headless"
 	"github.com/tradalab/scorix/internal/ipc"
+	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
 )
@@ -148,5 +151,28 @@ func TestCancellation(t *testing.T) {
 	replies := waitReplies(t, w, 1)
 	if replies[0].State != "error" || replies[0].Error != context.Canceled.Error() {
 		t.Fatalf("want canceled error, got state=%q err=%q", replies[0].State, replies[0].Error)
+	}
+}
+
+func TestARefusedInboundEventIsLoggedByNameAndCodeNeverItsData(t *testing.T) {
+	reg := ipc.NewRegistry()
+	reg.Event("doc:touch", func(context.Context, json.RawMessage) { t.Error("a refused event ran") })
+	reg.SetGate(func(context.Context, string, json.RawMessage, func(context.Context) error) error {
+		return fault.New(fault.CodeDenied, "no grant on hunter2")
+	})
+	d := ipc.NewDispatcher(reg, func([]byte) error { return nil })
+	raw, _ := json.Marshal(webview.Message{Kind: webview.KindEvent, Name: "doc:touch", Data: json.RawMessage(`"hunter2"`)})
+	d.Handle(raw)
+	if err := d.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, line := range logger.Tail() {
+		if strings.Contains(line, "doc:touch") {
+			got += line
+		}
+	}
+	if !strings.Contains(strings.ToLower(got), "warn") || !strings.Contains(got, fault.CodeDenied) || strings.Contains(strings.Join(logger.Tail(), ""), "hunter2") {
+		t.Fatalf("log = %q", got)
 	}
 }

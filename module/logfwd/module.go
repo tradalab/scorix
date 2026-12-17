@@ -17,7 +17,7 @@ func (m *LogModule) Version() string { return "1.0.0" }
 func (m *LogModule) Capability() string { return "log" }
 
 func (m *LogModule) OnLoad(ctx *module.Context) error {
-	module.Expose(m, "Write", ctx.IPC)
+	module.Expose(m, "Write", ctx.IPC, module.AtDevice())
 	return nil
 }
 

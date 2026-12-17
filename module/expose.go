@@ -43,10 +43,13 @@ func Expose(mod Module, method string, mipc *ModuleIPC, opts ...ExposeOption) {
 	}
 
 	handler := buildHandler(m, mt)
-	mipc.Handle(method, cfg.needs, handler)
+	mipc.Handle(method, cfg.needs, cfg.access, handler)
 }
 
-type exposeCfg struct{ needs Permission }
+type exposeCfg struct {
+	needs  Permission
+	access Access
+}
 
 type ExposeOption func(*exposeCfg)
 
@@ -54,6 +57,22 @@ type ExposeOption func(*exposeCfg)
 // declares in Permissions.
 func Needs(p Permission) ExposeOption {
 	return func(c *exposeCfg) { c.needs = p }
+}
+
+// AtDevice admits only the person at this device; a web, agent or credential caller is denied.
+func AtDevice() ExposeOption {
+	return func(c *exposeCfg) { c.access.AtDevice = true }
+}
+
+// Readonly marks a handler that changes nothing, so any signed-in caller or agent may call it.
+func Readonly() ExposeOption {
+	return func(c *exposeCfg) { c.access.Readonly = true }
+}
+
+// Requires names the permission the caller's role and credential must hold, as an rpc's
+// (scorix.v1.rpc).permission does.
+func Requires(permission string) ExposeOption {
+	return func(c *exposeCfg) { c.access.Permission = permission }
 }
 
 // A module that declares no capability at all is ungated; Manager.Load says so.
