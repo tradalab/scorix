@@ -253,7 +253,53 @@ func read(fd protoreflect.FileDescriptor) (File, error) {
 		}
 		pf.Services = append(pf.Services, svc)
 	}
+	if err := writeOnlyIsSent(pf); err != nil {
+		return File{}, err
+	}
+	if err := roles(fd, &pf); err != nil {
+		return File{}, err
+	}
 	return pf, nil
+}
+
+func writeOnlyIsSent(pf File) error {
+	byName := map[string]Message{}
+	for _, m := range pf.Messages {
+		byName[m.Name] = m
+	}
+	reach := func(roots func(RPC) string) map[string]bool {
+		seen := map[string]bool{}
+		var visit func(string)
+		visit = func(name string) {
+			m, ok := byName[name]
+			if !ok || seen[name] {
+				return
+			}
+			seen[name] = true
+			for _, f := range m.Fields {
+				visit(f.Type)
+			}
+		}
+		for _, svc := range pf.Services {
+			for _, rpc := range svc.RPCs {
+				visit(roots(rpc))
+			}
+		}
+		return seen
+	}
+	sent := reach(func(r RPC) string { return r.RequestType })
+	answered := reach(func(r RPC) string { return r.ResponseType })
+	for _, m := range pf.Messages {
+		if sent[m.Name] || !answered[m.Name] {
+			continue
+		}
+		for _, f := range m.Fields {
+			if f.WriteOnly {
+				return fmt.Errorf("proto: field %s.%s is write_only but %s is only ever part of a response; a write_only field is one a caller sends", m.Name, f.Name, m.Name)
+			}
+		}
+	}
+	return nil
 }
 
 func typeName(f protoreflect.FieldDescriptor) string {
@@ -297,6 +343,11 @@ var (
 		scorixpb.Effect_IDEMPOTENT:  "idempotent",
 		scorixpb.Effect_MUTATING:    "mutating",
 		scorixpb.Effect_DESTRUCTIVE: "destructive",
+	}
+	agentNames = map[scorixpb.AgentAccess]string{
+		scorixpb.AgentAccess_AGENT_ALLOW:   "allow",
+		scorixpb.AgentAccess_AGENT_CONFIRM: "confirm",
+		scorixpb.AgentAccess_AGENT_DENY:    "deny",
 	}
 )
 
@@ -379,6 +430,217 @@ func contract(svc string, md protoreflect.MethodDescriptor, rpc *RPC) error {
 			return fmt.Errorf("%s (scorix.v1.rpc) permission %q holds whitespace", where, p)
 		}
 		rpc.Permission = p
+	}
+	rpc.Anonymous = rule.GetAnonymous() || (rpc.HTTP != nil && rpc.HTTP.Anonymous)
+	if a := rule.GetAcr(); a != "" {
+		switch {
+		case !permissionRe.MatchString(a):
+			return fmt.Errorf("%s (scorix.v1.rpc) acr %q holds whitespace", where, a)
+		case rpc.Anonymous:
+			return fmt.Errorf("%s needs acr %s but takes anonymous callers; a caller with no sign-in has no strength to step up", where, a)
+		}
+		rpc.Acr = a
+	}
+	rpc.Agent = agentNames[rule.GetAgent()]
+	if err := access(where, md, rule, rpc); err != nil {
+		return err
+	}
+	if rpc.IsEvent && rpc.EventDir == "in" {
+		if err := inEventRule(where, *rpc); err != nil {
+			return err
+		}
+	}
+	event, err := option(md.Options(), (*scorixpb.Event)(nil), scorixpb.E_Event)
+	if err != nil {
+		return err
+	}
+	if rpc.IsEvent && rpc.EventDir == "out" && (rpc.Acr != "" || rpc.MaxAge > 0) {
+		return fmt.Errorf("%s sets (scorix.v1.rpc) acr or max_age on an OUT event, which is delivered without asking for a sign-in; drop it", where)
+	}
+	if event == nil {
+		return nil
+	}
+	return eventAccess(where, md, event, rpc)
+}
+
+func inEventRule(where string, rpc RPC) error {
+	for _, o := range []struct {
+		set  bool
+		name string
+	}{
+		{rpc.Replay, "replay"},
+		{rpc.ResourceList != "", "resource_list"},
+		{rpc.HideDenied, "hide_denied"},
+	} {
+		if o.set {
+			return fmt.Errorf("%s sets (scorix.v1.rpc) %s on an IN event, which has no reply for it to act on; drop it", where, o.name)
+		}
+	}
+	return nil
+}
+
+var (
+	resourceRe     = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_.-]*):\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
+	resourceTypeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
+)
+
+func access(where string, md protoreflect.MethodDescriptor, rule *scorixpb.Rpc, rpc *RPC) error {
+	if a := rule.GetMaxAge(); a != "" {
+		d, err := time.ParseDuration(a)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s (scorix.v1.rpc) max_age %q is not a positive Go duration such as 15m", where, a)
+		}
+		if rpc.Anonymous {
+			return fmt.Errorf("%s has max_age %s but takes anonymous callers; a caller with no sign-in has no sign-in age", where, a)
+		}
+		rpc.MaxAge = d
+	}
+	if r := rule.GetResource(); r != "" {
+		m := resourceRe.FindStringSubmatch(r)
+		if m == nil {
+			return fmt.Errorf("%s (scorix.v1.rpc) resource %q is not type:{field}, such as connection:{id}", where, r)
+		}
+		if md.IsStreamingClient() {
+			return fmt.Errorf("%s names resource %s but streams its request, so there is no request to read it from when the call is admitted", where, r)
+		}
+		if err := resourceField(where, r, md.Input(), m[2]); err != nil {
+			return err
+		}
+		if rpc.Permission == "" {
+			return fmt.Errorf("%s names resource %s but no permission to check on it", where, r)
+		}
+		rpc.Resource = &ResourceRef{Type: m[1], Field: m[2]}
+	}
+	if l := rule.GetResourceList(); l != "" {
+		typ, key := l, ""
+		if m := resourceRe.FindStringSubmatch(l); m != nil {
+			typ, key = m[1], m[2]
+		}
+		if !resourceTypeRe.MatchString(typ) {
+			return fmt.Errorf("%s (scorix.v1.rpc) resource_list %q is not a resource type such as connection, or type:{field} such as connection:{connection_id}", where, l)
+		}
+		if rpc.Permission == "" {
+			return fmt.Errorf("%s lists resource %s but names no permission to filter it by", where, l)
+		}
+		if key != "" && rule.GetFilterInHandler() {
+			return fmt.Errorf("%s filters in its handler, so resource_list %s names an element field nothing reads; use the bare type %s", where, l, typ)
+		}
+		if key != "" && !listKeyed(md.Output(), key) {
+			return fmt.Errorf("%s resource_list %s reads field %s of each element, which no repeated message of %s has as a single string or integer", where, l, key, md.Output().Name())
+		}
+		rpc.ResourceList, rpc.ListKey = typ, key
+	}
+	if rule.GetFilterInHandler() {
+		if rpc.ResourceList == "" {
+			return fmt.Errorf("%s filters in its handler but names no resource_list to filter by", where)
+		}
+		rpc.FilterInHandler = true
+	}
+	if rule.GetHideDenied() {
+		if rpc.Resource == nil {
+			return fmt.Errorf("%s hides denied calls but names no resource to hide", where)
+		}
+		rpc.HideDenied = true
+	}
+	return nil
+}
+
+func resourceField(where, r string, msg protoreflect.MessageDescriptor, field string) error {
+	f := msg.Fields().ByName(protoreflect.Name(field))
+	if f == nil {
+		return fmt.Errorf("%s resource %s reads field %s, which %s does not have", where, r, field, msg.Name())
+	}
+	if f.IsList() || f.IsMap() || !resourceKinds[f.Kind()] {
+		return fmt.Errorf("%s resource %s reads field %s.%s, which is not a single string or integer", where, r, msg.Name(), field)
+	}
+	return nil
+}
+
+func eventAccess(where string, md protoreflect.MethodDescriptor, event *scorixpb.Event, rpc *RPC) error {
+	p, r := event.GetPermission(), event.GetResource()
+	if p == "" && r == "" {
+		return nil
+	}
+	if rpc.EventDir != "out" {
+		return fmt.Errorf("%s (scorix.v1.event) names who receives an IN event; only an OUT event is delivered to frontends, so limit who sends it with (scorix.v1.rpc) permission", where)
+	}
+	if !permissionRe.MatchString(p) {
+		return fmt.Errorf("%s (scorix.v1.event) needs a permission without whitespace to check on resource %s, got %q", where, r, p)
+	}
+	if rpc.Permission != "" && rpc.Permission != p {
+		return fmt.Errorf("%s names permission %s in (scorix.v1.rpc) and %s in (scorix.v1.event); say one", where, rpc.Permission, p)
+	}
+	rpc.Permission = p
+	if r == "" {
+		return nil
+	}
+	m := resourceRe.FindStringSubmatch(r)
+	if m == nil {
+		return fmt.Errorf("%s (scorix.v1.event) resource %q is not type:{field}, such as connection:{id}", where, r)
+	}
+	if err := resourceField(where, r, md.Input(), m[2]); err != nil {
+		return err
+	}
+	rpc.Resource = &ResourceRef{Type: m[1], Field: m[2]}
+	return nil
+}
+
+func listKeyed(res protoreflect.MessageDescriptor, key string) bool {
+	fields := res.Fields()
+	for i := 0; i < fields.Len(); i++ {
+		fd := fields.Get(i)
+		if !fd.IsList() || fd.Kind() != protoreflect.MessageKind {
+			continue
+		}
+		f := fd.Message().Fields().ByName(protoreflect.Name(key))
+		if f != nil && !f.IsList() && !f.IsMap() && resourceKinds[f.Kind()] {
+			return true
+		}
+	}
+	return false
+}
+
+var resourceKinds = map[protoreflect.Kind]bool{
+	protoreflect.StringKind: true,
+	protoreflect.Int32Kind:  true, protoreflect.Int64Kind: true, protoreflect.Uint32Kind: true, protoreflect.Uint64Kind: true,
+	protoreflect.Sint32Kind: true, protoreflect.Sint64Kind: true, protoreflect.Fixed32Kind: true, protoreflect.Fixed64Kind: true,
+	protoreflect.Sfixed32Kind: true, protoreflect.Sfixed64Kind: true,
+}
+
+func roles(fd protoreflect.FileDescriptor, pf *File) error {
+	decl, err := option(fd.Options(), (*scorixpb.Roles)(nil), scorixpb.E_Roles)
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, r := range decl.GetRole() {
+		name := r.GetName()
+		switch {
+		case !permissionRe.MatchString(name):
+			return fmt.Errorf("proto: (scorix.v1.roles) role %q is empty or holds whitespace", name)
+		case seen[name]:
+			return fmt.Errorf("proto: (scorix.v1.roles) declares role %s twice", name)
+		}
+		seen[name] = true
+		role := Role{Name: name, Description: r.GetDescription()}
+		held := map[string]bool{}
+		for _, p := range r.GetPermissions() {
+			switch {
+			case !permissionRe.MatchString(p):
+				return fmt.Errorf("proto: (scorix.v1.roles) role %s permission %q is empty or holds whitespace", name, p)
+			case held[p]:
+				return fmt.Errorf("proto: (scorix.v1.roles) role %s lists permission %s twice", name, p)
+			}
+			held[p] = true
+			role.Permissions = append(role.Permissions, p)
+		}
+		pf.Roles = append(pf.Roles, role)
+	}
+	if su := decl.GetSuperuser(); su != "" {
+		if !seen[su] {
+			return fmt.Errorf("proto: (scorix.v1.roles) superuser %s is not a declared role", su)
+		}
+		pf.Superuser = su
 	}
 	return nil
 }
@@ -583,21 +845,25 @@ func field(f protoreflect.FieldDescriptor) (Field, error) {
 	if binding.GetHeader() != "" && (f.Kind() != protoreflect.StringKind || repeated) {
 		return Field{}, fmt.Errorf("proto: field %s.%s takes header %q but is not a single string", f.Parent().Name(), name, binding.GetHeader())
 	}
+	if binding.GetWriteOnly() && (repeated || f.IsMap() || f.Kind() == protoreflect.MessageKind || f.Kind() == protoreflect.GroupKind) {
+		return Field{}, fmt.Errorf("proto: field %s.%s is write_only but not a single scalar or bytes; a response clears a write_only field and says it was set, which only a single value can", f.Parent().Name(), name)
+	}
 	return Field{
-		Name:     name,
-		JSONName: SnakeName(name),
-		GoName:   ExportedName(name),
-		Type:     t,
-		GoType:   goType,
-		TSType:   tsType,
-		Repeated: repeated,
-		Map:      f.IsMap(),
-		MapKey:   mapKey,
-		Enum:     enumValues(elem),
-		Optional: optional,
-		WireName: f.JSONName(),
-		Header:   binding.GetHeader(),
-		Class:    map[scorixpb.Class]string{scorixpb.Class_PII: "pii", scorixpb.Class_SECRET: "secret"}[binding.GetClass()],
+		Name:      name,
+		JSONName:  SnakeName(name),
+		GoName:    ExportedName(name),
+		Type:      t,
+		GoType:    goType,
+		TSType:    tsType,
+		Repeated:  repeated,
+		Map:       f.IsMap(),
+		MapKey:    mapKey,
+		Enum:      enumValues(elem),
+		Optional:  optional,
+		WireName:  f.JSONName(),
+		Header:    binding.GetHeader(),
+		Class:     map[scorixpb.Class]string{scorixpb.Class_PII: "pii", scorixpb.Class_SECRET: "secret"}[binding.GetClass()],
+		WriteOnly: binding.GetWriteOnly(),
 	}, nil
 }
 

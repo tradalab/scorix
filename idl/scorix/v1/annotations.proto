@@ -35,6 +35,9 @@ message Field {
   // header fills the field from this request header.
   string header = 1;
   Class class = 2;
+  // write_only is sent in requests, never present in responses (JSON Schema writeOnly). It
+  // takes a scalar or bytes field.
+  bool write_only = 3;
 }
 
 // Effect is what an rpc does to the state behind it. An rpc named Get... or List... reads
@@ -47,6 +50,16 @@ enum Effect {
   MUTATING = 3;
   // DESTRUCTIVE removes or overwrites what cannot be had back.
   DESTRUCTIVE = 4;
+}
+
+// AgentAccess is what a caller of kind Agent may do with an rpc. The default lets an agent
+// call a READONLY or IDEMPOTENT rpc and refuses the rest.
+enum AgentAccess {
+  AGENT_DEFAULT = 0;
+  AGENT_ALLOW = 1;
+  // AGENT_CONFIRM runs the call only once a person has confirmed it.
+  AGENT_CONFIRM = 2;
+  AGENT_DENY = 3;
 }
 
 // Rpc is what the contract says about an rpc beyond its types.
@@ -62,6 +75,30 @@ message Rpc {
   // audit records every call through the service's Auditor. Unset, an rpc is audited unless
   // it is READONLY; false turns it off, such as for a public hot path, and true audits a read.
   optional bool audit = 5;
+  // acr is the sign-in strength the caller needs, such as "mfa"; a weaker one is asked to
+  // step up (RFC 9470). It cannot be set on an anonymous rpc.
+  string acr = 6;
+  AgentAccess agent = 7;
+  // anonymous lets the rpc be called with no signed-in caller on every transport.
+  bool anonymous = 8;
+  // max_age is how long ago, as a Go duration such as "15m", the caller may have signed in;
+  // an older sign-in is asked to step up.
+  string max_age = 9;
+  // resource is the one thing the call acts on, as "type:{field}" naming a string or integer
+  // field of the request, such as "connection:{id}". permission is checked on that resource.
+  // A client or bidi stream has no request at admit time and cannot set it.
+  string resource = 10;
+  // resource_list is the type of the things a listing returns, such as "connection"; the
+  // handler narrows what it reads to the caller's filter. "connection:{connection_id}" names
+  // the element field a check after the read takes ids from; the bare type reads id.
+  string resource_list = 11;
+  // hide_denied answers a caller refused on resource as not found, so it cannot tell a
+  // resource it may not see from one that does not exist.
+  bool hide_denied = 12;
+  // filter_in_handler says the handler applies the resource_list filter itself, such as a
+  // group listed because it holds a connection the caller may read; nothing is checked after
+  // the read. It needs a bare resource_list type.
+  bool filter_in_handler = 13;
 }
 
 // List pages an rpc by keyset (AIP-158). Its request has page_size (int32) and page_token,
@@ -109,6 +146,30 @@ enum Direction {
 // Event makes an rpc a typed event instead of a call: it has no reply.
 message Event {
   Direction direction = 1;
+  // permission limits an OUT event to the frontends whose caller holds it; empty reaches all.
+  string permission = 2;
+  // resource is "type:{field}" naming a string or integer field of the payload, such as
+  // "connection:{id}"; permission is then checked on that resource.
+  string resource = 3;
+}
+
+// Role names a set of permissions an app grants together, such as "editor".
+message Role {
+  string name = 1;
+  // permissions use the same names as (scorix.v1.rpc) permission.
+  repeated string permissions = 2;
+  string description = 3;
+}
+
+// Roles are the roles a file declares, its (scorix.v1.roles) option.
+message Roles {
+  repeated Role role = 1;
+  // superuser names the role that passes every check; each use of it is audited.
+  string superuser = 2;
+}
+
+extend google.protobuf.FileOptions {
+  Roles roles = 51008;
 }
 
 extend google.protobuf.MethodOptions {

@@ -11,6 +11,7 @@ message Owner {
   string email = 1 [(scorix.v1.field) = { class: PII }];
   string password = 2 [(scorix.v1.field) = { class: SECRET }];
   string team = 3;
+  string token = 4 [(scorix.v1.field) = { write_only: true }];
 }
 
 message Account {
@@ -23,4 +24,8 @@ message Account {
   map<string, Owner> by_team = 7;
   google.protobuf.Any extra = 8;
   map<string, string> labels = 9 [(scorix.v1.field) = { class: PII }];
+  string id = 10;
+  string password = 11 [(scorix.v1.field) = { write_only: true }];
+  bytes private_key = 12 [(scorix.v1.field) = { write_only: true }];
+  optional string pin = 13 [(scorix.v1.field) = { write_only: true }];
 }

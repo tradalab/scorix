@@ -15,6 +15,17 @@ type File struct {
 	// Natives is empty after Parse; a generator that splits out the @native services puts them
 	// here, leaving those marked `@native expose` in Services too.
 	Natives []Service
+	// Roles are the file's (scorix.v1.roles) roles in declaration order; Superuser names the one
+	// that passes every check, empty for none.
+	Roles     []Role
+	Superuser string
+}
+
+// Role is one role of (scorix.v1.roles): the permissions it grants, in declaration order.
+type Role struct {
+	Name        string
+	Permissions []string
+	Description string
 }
 
 type Message struct {
@@ -45,6 +56,8 @@ type Field struct {
 	Header string
 	// Class is "pii", "secret" or empty, from the field's (scorix.v1.field) option.
 	Class string
+	// WriteOnly is a field a caller sends and no response carries, (scorix.v1.field) write_only.
+	WriteOnly bool
 }
 
 // HTTP is an rpc's REST route, from its (scorix.v1.http) option.
@@ -126,12 +139,38 @@ type RPC struct {
 	Replay bool
 	// Audit is true when every call is recorded: unless READONLY, or as (scorix.v1.rpc) audit says.
 	Audit bool
+	// Acr is the sign-in strength a caller needs; empty takes any.
+	Acr string
+	// Agent is "allow", "confirm", "deny", or empty when an agent gets the default for Effect.
+	Agent string
+	// Anonymous is true when the rpc takes a caller with no sign-in, from (scorix.v1.rpc) or (scorix.v1.http).
+	Anonymous bool
+	// MaxAge is how old a sign-in may be; zero takes any.
+	MaxAge time.Duration
+	// Resource is the resource permission is checked on, nil when the rpc names none.
+	Resource *ResourceRef
+	// ResourceList is the resource type a listing narrows to the caller's filter.
+	ResourceList string
+	// ListKey is the element field a listing's ids are read from, from resource_list
+	// "type:{field}"; empty reads id.
+	ListKey string
+	// HideDenied answers a refusal on Resource as not found.
+	HideDenied bool
+	// FilterInHandler is true when the handler applies the ResourceList filter and no check
+	// runs after the read.
+	FilterInHandler bool
 
 	// List is nil for an rpc that does not page.
 	List *List
 
 	// Legacy names the comment annotations, such as "@mcp", the rpc still uses in place of a trait.
 	Legacy []string
+}
+
+// ResourceRef is (scorix.v1.rpc) resource "type:{field}" read apart.
+type ResourceRef struct {
+	Type  string
+	Field string
 }
 
 // List is an rpc's (scorix.v1.list) option.

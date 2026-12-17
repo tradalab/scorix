@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package scorix.v1;
+
+import "scorix/v1/annotations.proto";
+
+option go_package = "github.com/tradalab/scorix/idl/scorixpb";
+
+// AccessService tells a caller who it is and what it may do, served as sys:auth:me and
+// sys:auth:can in every scorix app, with or without github.com/tradalab/scorix/auth.
+service AccessService {
+  // Me is sys:auth:me: the caller, the door it came in, and what it may do everywhere.
+  rpc Me(MeRequest) returns (AuthMe) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+  // Can is sys:auth:can: whether the caller holds each permission, on a resource when one is
+  // named, decided as a handler's kernel.Can decides it and never asking for a step-up.
+  rpc Can(CanRequest) returns (CanResponse) {
+    option (scorix.v1.rpc) = {effect: READONLY};
+  }
+}
+
+message MeRequest {}
+
+// AuthMe is the caller as sys:auth:me returns it.
+message AuthMe {
+  string kind = 1;
+  string id = 2;
+  string via = 3;
+  string acr = 4;
+  repeated string methods = 5;
+  repeated string act = 6;
+  // permissions are what the caller holds everywhere, sorted: every declared permission for
+  // the person at the device and the superuser.
+  repeated string permissions = 7;
+  // permissions_known is false when the policy cannot list what it grants, and permissions is
+  // then empty; ask sys:auth:can instead.
+  bool permissions_known = 8;
+  // sign_in is the path of the app's sign-in page, such as "/auth/login", for a caller over the
+  // web; empty when there is none.
+  string sign_in = 9;
+}
+
+message CanCheck {
+  string permission = 1;
+  // resource_type and resource_id name one resource; both empty asks about the permission
+  // everywhere.
+  string resource_type = 2;
+  string resource_id = 3;
+}
+
+message CanRequest {
+  // checks are at most 100.
+  repeated CanCheck checks = 1;
+}
+
+message CanResponse {
+  // results answer checks in the same order.
+  repeated bool results = 1;
+}

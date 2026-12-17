@@ -3,7 +3,9 @@ package idl
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -67,6 +69,7 @@ func Breaking(name, before, after string) ([]Change, error) {
 	var d diff
 	d.descriptors(oldFD, newFD)
 	d.contracts(oldFile, newFile)
+	d.roles(oldFile, newFile)
 	return d.changes, nil
 }
 
@@ -252,6 +255,23 @@ func (d *diff) message(om, nm protoreflect.MessageDescriptor) {
 
 var effectRank = map[string]int{"readonly": 1, "idempotent": 2, "": 3, "mutating": 3, "destructive": 4}
 
+var agentWords = []string{"calls it freely", "calls it once a person confirms", "may not call it"}
+
+func agentRank(r RPC) int {
+	switch r.Agent {
+	case "allow":
+		return 0
+	case "confirm":
+		return 1
+	case "deny":
+		return 2
+	}
+	if r.Effect == "readonly" || r.Effect == "idempotent" {
+		return 0
+	}
+	return 2
+}
+
 func routeKey(h *HTTP) string {
 	return h.Method + " " + pathShape(h.Path)
 }
@@ -301,6 +321,18 @@ func (d *diff) contracts(before, after File) {
 			}
 			if o.Audit && !n.Audit {
 				d.add(Contract, where, "is no longer audited, so its calls leave no record")
+			}
+			if o.Anonymous && !n.Anonymous {
+				d.add(Contract, where, "needs a signed-in caller now")
+			}
+			if n.Acr != "" && n.Acr != o.Acr {
+				d.add(Contract, where, "needs a sign-in of %s now%s", n.Acr, was(o.Acr))
+			}
+			if n.MaxAge > 0 && (o.MaxAge == 0 || n.MaxAge < o.MaxAge) {
+				d.add(Contract, where, "needs a sign-in within the last %s now%s", n.MaxAge, was(ageText(o.MaxAge)))
+			}
+			if on, nn := agentRank(o), agentRank(n); nn > on {
+				d.add(Contract, where, "lets an agent do less now: %s, was %s", agentWords[nn], agentWords[on])
 			}
 			switch {
 			case o.List != nil && n.List == nil:
@@ -366,10 +398,14 @@ func (d *diff) route(where string, o, n *HTTP) (kept bool) {
 	if o.Body != n.Body {
 		d.add(Contract, where, "reads the %s now, was the %s", bodyWord(n.Body), bodyWord(o.Body))
 	}
-	if o.Anonymous && !n.Anonymous {
-		d.add(Contract, where, "needs a signed-in caller now")
-	}
 	return true
+}
+
+func ageText(d time.Duration) string {
+	if d == 0 {
+		return ""
+	}
+	return d.String()
 }
 
 func was(old string) string {
@@ -399,6 +435,60 @@ func (d *diff) headers(where string, o, n Message) {
 			d.add(Contract, where, "field %s no longer comes from header %s", of.Name, of.Header)
 		default:
 			d.add(Contract, where, "field %s comes from header %s now%s", of.Name, nf.Header, was(of.Header))
+		}
+	}
+}
+
+func holders(f File) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range f.Roles {
+		for _, p := range r.Permissions {
+			out[p] = append(out[p], r.Name)
+		}
+	}
+	return out
+}
+
+func (d *diff) roles(before, after File) {
+	newRoles := map[string]Role{}
+	for _, r := range after.Roles {
+		newRoles[r.Name] = r
+	}
+	for _, o := range before.Roles {
+		where := "role " + o.Name
+		n, ok := newRoles[o.Name]
+		if !ok {
+			if len(o.Permissions) > 0 {
+				d.add(Contract, where, "was removed, so whoever holds it loses %s", strings.Join(o.Permissions, ", "))
+			}
+			continue
+		}
+		for _, p := range o.Permissions {
+			if !slices.Contains(n.Permissions, p) {
+				d.add(Contract, where, "no longer grants %s", p)
+			}
+		}
+	}
+	if len(after.Roles) == 0 {
+		return
+	}
+	oldHeld, newHeld := holders(before), holders(after)
+	newRPCs := map[string]RPC{}
+	for _, s := range after.Services {
+		for _, r := range s.RPCs {
+			newRPCs[s.Name+"."+r.Name] = r
+		}
+	}
+	for _, s := range before.Services {
+		for _, o := range s.RPCs {
+			n, ok := newRPCs[s.Name+"."+o.Name]
+			if !ok || n.Permission == "" || len(newHeld[n.Permission]) > 0 {
+				continue
+			}
+			if len(before.Roles) > 0 && len(oldHeld[n.Permission]) == 0 && o.Permission == n.Permission {
+				continue
+			}
+			d.add(Contract, "rpc "+s.Name+"."+o.Name, "needs permission %s, which no declared role grants", n.Permission)
 		}
 	}
 }

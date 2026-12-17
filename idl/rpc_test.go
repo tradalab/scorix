@@ -61,6 +61,9 @@ func TestAContractThatCannotHoldIsRefused(t *testing.T) {
 		"bad timeout":          {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { timeout: "soon" }; } }`, `timeout "soon" is not a positive Go duration`},
 		"zero timeout":         {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { timeout: "0s" }; } }`, `timeout "0s"`},
 		"spaced permission":    {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { permission: "things write" }; } }`, `permission "things write" holds whitespace`},
+		"spaced acr":           {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { acr: "m fa" }; } }`, `acr "m fa" holds whitespace`},
+		"acr anonymous":        {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { acr: "mfa" anonymous: true }; } }`, "needs acr mfa but takes anonymous callers"},
+		"acr anonymous route":  {`service S { rpc Do (Req) returns (Empty) { option (scorix.v1.http) = { get: "/x" anonymous: true }; option (scorix.v1.rpc) = { acr: "mfa" }; } }`, "takes anonymous callers"},
 	} {
 		if _, err := Parse("app.proto", httpHead+c.svc); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, c.want)
@@ -96,6 +99,25 @@ func TestAnRPCIsAuditedUnlessItIsAReadOrSaysOtherwise(t *testing.T) {
 	for name, want := range map[string]bool{"GetThing": false, "Resolve": true, "Save": true, "Peek": false, "Click": false, "GetSecret": true, "Touch": true} {
 		if r[name].Audit != want {
 			t.Errorf("%s.Audit = %v, want %v", name, r[name].Audit, want)
+		}
+	}
+}
+
+func TestTheCallerContractIsReadAndAnAnonymousRouteMakesAnAnonymousRPC(t *testing.T) {
+	r := rpcs(t, `service S {
+  rpc Flush (Req) returns (Empty) { option (scorix.v1.rpc) = { acr: "mfa" agent: AGENT_CONFIRM }; }
+  rpc Ping (Req) returns (Empty) { option (scorix.v1.rpc) = { anonymous: true agent: AGENT_DENY }; }
+  rpc Open (Req) returns (Empty) { option (scorix.v1.http) = { get: "/open" anonymous: true }; }
+  rpc Plain (Req) returns (Empty) { option (scorix.v1.rpc) = { agent: AGENT_ALLOW }; }
+}`)
+	for name, want := range map[string]RPC{
+		"Flush": {Acr: "mfa", Agent: "confirm"},
+		"Ping":  {Anonymous: true, Agent: "deny"},
+		"Open":  {Anonymous: true},
+		"Plain": {Agent: "allow"},
+	} {
+		if got := r[name]; got.Acr != want.Acr || got.Agent != want.Agent || got.Anonymous != want.Anonymous {
+			t.Errorf("%s = acr %q agent %q anonymous %v", name, got.Acr, got.Agent, got.Anonymous)
 		}
 	}
 }

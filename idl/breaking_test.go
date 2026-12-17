@@ -81,6 +81,8 @@ func TestWhatACallerCannotNoticeBreaksNothing(t *testing.T) {
 		"anonymous added":    edit(t, `{ post: "/v1/links" body: "*" }`, `{ post: "/v1/links" body: "*" anonymous: true }`),
 		"param renamed":      strings.Replace(edit(t, `"/v1/links/{id}"`, `"/v1/links/{key}"`), "  string id = 1;\n", "  string id = 1;\n  string key = 10;\n", 1),
 		"permission dropped": edit(t, ` permission: "links.write"`, ""),
+		"anonymous moved":    edit(t, `get: "/v1/links/{id}" anonymous: true }; }`, `get: "/v1/links/{id}" }; option (scorix.v1.rpc) = { anonymous: true }; }`),
+		"agent widened":      edit(t, "  rpc AllLinks (Req) returns (Page);", "  rpc AllLinks (Req) returns (Page) { option (scorix.v1.rpc) = { agent: AGENT_ALLOW }; }"),
 		"header dropped from a type no rpc reads": breakBase + "message Memo { string by = 1 [(scorix.v1.field) = { header: \"X-By\" }]; }\n",
 		"header for a new route":                  strings.Replace(edit(t, "  rpc Peek (Note) returns (Empty);", `  rpc Peek (Note) returns (Empty) { option (scorix.v1.http) = { get: "/v1/peek" }; }`), "  string by = 1;", `  string by = 1 [(scorix.v1.field) = { header: "X-By" }];`, 1),
 		"bigger page":                             edit(t, "max_page_size: 50", "max_page_size: 100"),
@@ -148,6 +150,10 @@ func TestEachBreakIsReportedAtTheLevelThatFirstNoticesIt(t *testing.T) {
 		"renamed other repeated":     {strings.NewReplacer("rpc Peek (Note)", "rpc Peek (Memo)", "message Note {\n  string by = 1;", "message Memo {\n  repeated string by = 1;").Replace(breakBase), Wire, "rpc Links.Peek takes Memo, was Note"},
 		"renamed other number":       {strings.NewReplacer("rpc Peek (Note)", "rpc Peek (Memo)", "message Note {\n  string by = 1;", "message Memo {\n  string by = 2;").Replace(breakBase), Wire, "rpc Links.Peek takes Memo, was Note"},
 		"mcp dropped":                {edit(t, "  // @mcp\n", ""), Contract, "is no longer an MCP tool"},
+		"acr added":                  {edit(t, "permission: \"links.write\"", "permission: \"links.write\" acr: \"mfa\""), Contract, "rpc Links.SaveLink needs a sign-in of mfa now"},
+		"max_age added":              {edit(t, "permission: \"links.write\"", "permission: \"links.write\" max_age: \"15m\""), Contract, "rpc Links.SaveLink needs a sign-in within the last 15m0s now"},
+		"agent narrowed":             {edit(t, "effect: IDEMPOTENT ", "effect: IDEMPOTENT agent: AGENT_CONFIRM "), Contract, "lets an agent do less now: calls it once a person confirms, was calls it freely"},
+		"effect riskier for agents":  {edit(t, "effect: IDEMPOTENT ", "effect: MUTATING "), Contract, "lets an agent do less now"},
 	} {
 		got := breaks(t, c.after)
 		found := false
@@ -243,6 +249,21 @@ func TestAnEnumOrAMapChangeIsReportedAtItsLevel(t *testing.T) {
 					t.Errorf("%s: the wire is unchanged but %v was reported", name, ch)
 				}
 			}
+		}
+	}
+}
+
+func TestOnlyAShorterMaxAgeBreaksACaller(t *testing.T) {
+	at := func(age string) string {
+		return edit(t, "permission: \"links.write\"", "permission: \"links.write\" max_age: \""+age+"\"")
+	}
+	for _, c := range []struct {
+		before, after string
+		want          int
+	}{{"15m", "5m", 1}, {"5m", "15m", 0}, {"5m", "5m", 0}} {
+		got, err := Breaking("app.proto", at(c.before), at(c.after))
+		if err != nil || len(got) != c.want {
+			t.Errorf("%s to %s = %v %v, want %d changes", c.before, c.after, got, err, c.want)
 		}
 	}
 }
