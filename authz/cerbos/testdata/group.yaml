@@ -1,0 +1,10 @@
+# Role reader grants group.read.
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: group
+  version: default
+  importDerivedRoles: [shared_model]
+  rules:
+    - actions: ["group.read"]
+      effect: EFFECT_ALLOW
+      derivedRoles: [reader]

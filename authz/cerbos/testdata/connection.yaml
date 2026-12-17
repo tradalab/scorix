@@ -1,0 +1,13 @@
+# Role admin grants connection.read and connection.write, role reader grants connection.read.
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: connection
+  version: default
+  importDerivedRoles: [shared_model]
+  rules:
+    - actions: ["connection.read", "connection.write"]
+      effect: EFFECT_ALLOW
+      derivedRoles: [admin]
+    - actions: ["connection.read"]
+      effect: EFFECT_ALLOW
+      derivedRoles: [reader]

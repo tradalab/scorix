@@ -1,0 +1,7 @@
+p, user:ana, connection:a, admin
+p, user:bo, group:g, reader
+g2, connection:b, group:g
+g3, admin, connection.read
+g3, admin, connection.write
+g3, reader, connection.read
+g3, reader, group.read

@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    {"type": "user"},
+    {
+      "type": "group",
+      "relations": {
+        "reader": {"this": {}},
+        "group.read": {"computedUserset": {"relation": "reader"}}
+      },
+      "metadata": {"relations": {"reader": {"directly_related_user_types": [{"type": "user"}]}}}
+    },
+    {
+      "type": "connection",
+      "relations": {
+        "parent": {"this": {}},
+        "admin": {"this": {}},
+        "reader": {"union": {"child": [
+          {"this": {}},
+          {"tupleToUserset": {"tupleset": {"relation": "parent"}, "computedUserset": {"relation": "reader"}}}
+        ]}},
+        "connection.read": {"union": {"child": [
+          {"computedUserset": {"relation": "admin"}},
+          {"computedUserset": {"relation": "reader"}}
+        ]}},
+        "connection.write": {"computedUserset": {"relation": "admin"}}
+      },
+      "metadata": {"relations": {
+        "parent": {"directly_related_user_types": [{"type": "group"}]},
+        "admin": {"directly_related_user_types": [{"type": "user"}]},
+        "reader": {"directly_related_user_types": [{"type": "user"}]}
+      }}
+    }
+  ]
+}

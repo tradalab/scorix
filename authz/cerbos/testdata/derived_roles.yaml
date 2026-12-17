@@ -1,0 +1,21 @@
+# The authztest shared model as derived roles: ana is admin on connection:a, bo is reader on
+# group:g which holds connection:b, and cy holds nothing. Cerbos has no tuple store, so each
+# grant is a condition on the principal and resource ids.
+apiVersion: api.cerbos.dev/v1
+derivedRoles:
+  name: shared_model
+  definitions:
+    - name: admin
+      parentRoles: ["*"]
+      condition:
+        match:
+          expr: R.kind == "connection" && P.id == "ana" && R.id == "a"
+    - name: reader
+      parentRoles: ["*"]
+      condition:
+        match:
+          any:
+            of:
+              - expr: R.kind == "group" && P.id == "bo" && R.id == "g"
+              # connection:b sits in group:g, so bo reads it through the group.
+              - expr: R.kind == "connection" && P.id == "bo" && R.id in ["b"]

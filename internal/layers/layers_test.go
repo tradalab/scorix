@@ -93,6 +93,8 @@ var tiers = map[string]int{
 	"txtoken":               library,
 	"pat":                   library,
 	"webhook":               library,
+	"authzen":               library,
+	"authz/...":             library,
 	"oauth":                 library,
 	"webtoken":              library,
 	"webreq":                library,

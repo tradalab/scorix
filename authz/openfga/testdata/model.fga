@@ -1,0 +1,20 @@
+# The authztest shared model. Roles are relations a tuple grants (admin, reader); each
+# permission is a relation named exactly as the action, so relation = action. model.json is
+# this model in the form the write authorization model API takes.
+model
+  schema 1.1
+
+type user
+
+type group
+  relations
+    define reader: [user]
+    define group.read: reader
+
+type connection
+  relations
+    define parent: [group]
+    define admin: [user]
+    define reader: [user] or reader from parent
+    define connection.read: admin or reader
+    define connection.write: admin

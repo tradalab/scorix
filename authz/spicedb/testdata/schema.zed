@@ -1,0 +1,30 @@
+// The shared authztest model. A relation is a role; a permission is an authz action with
+// its dot written as an underscore (connection.read is connection_read).
+// A grant with Expires needs relationship expiration: the schema says "use expiration" and the
+// relation allows "user with expiration" beside plain "user".
+use expiration
+
+definition user {}
+
+// A team grant reaches every member: subjects of type team are written team:<id>#member.
+definition team {
+	relation member: user
+}
+
+definition group {
+	relation admin: user | team#member
+	relation reader: user | team#member
+
+	permission group_read = reader
+	permission connection_read = admin + reader
+	permission connection_write = admin
+}
+
+definition connection {
+	relation parent: group
+	relation admin: user | team#member
+	relation reader: user | user with expiration | team#member
+
+	permission connection_read = admin + reader + parent->connection_read
+	permission connection_write = admin + parent->connection_write
+}
