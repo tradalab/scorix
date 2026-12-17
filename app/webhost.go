@@ -54,7 +54,11 @@ func (a *App) webGuard(port string) (hostGate, string, error) {
 			errs = append(errs, fmt.Errorf("scorix web: the public origin %q is not scheme://host[:port]", o))
 			continue
 		}
-		g.names = append(g.names, hostName{name: strings.ToLower(u.Hostname())})
+		n := hostName{name: strings.ToLower(u.Hostname())}
+		if isLoopbackName(n.name) {
+			n.port = u.Port()
+		}
+		g.names = append(g.names, n)
 	}
 	hsts, err := a.hstsValue()
 	if err != nil {
@@ -125,15 +129,16 @@ func (g hostGate) allows(host string) bool {
 	if name == "" {
 		return false
 	}
-	if name == "localhost" || isLoopbackIP(name) {
-		return g.port == "" || port == g.port || (port == "" && g.port == "80")
+	loopback := isLoopbackName(name)
+	if loopback && (g.port == "" || port == g.port || (port == "" && g.port == "80")) {
+		return true
 	}
-	if net.ParseIP(name) != nil || g.any {
+	if !loopback && (net.ParseIP(name) != nil || g.any) {
 		return true
 	}
 	for _, n := range g.names {
 		matched := name == n.name || (n.suffix && strings.HasSuffix(name, n.name))
-		if matched && (n.port == "" || n.port == port) {
+		if matched && (n.port == port || (n.port == "" && !loopback)) {
 			return true
 		}
 	}
@@ -156,6 +161,8 @@ func fromLoopback(r *http.Request) bool {
 }
 
 func (g hostGate) namesSome() bool { return g.any || len(g.names) > 0 }
+
+func isLoopbackName(name string) bool { return name == "localhost" || isLoopbackIP(name) }
 
 func isLoopbackIP(name string) bool {
 	ip := net.ParseIP(name)

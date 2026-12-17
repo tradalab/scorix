@@ -229,3 +229,27 @@ func TestALoopbackPeerCannotNameAnotherHostInXForwardedHost(t *testing.T) {
 		}
 	}
 }
+
+func TestALoopbackOriginOnAnotherPortIsAnsweredAtThatPortOnly(t *testing.T) {
+	for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"} {
+		t.Run(origin, func(t *testing.T) {
+			t.Setenv("SCORIX_WEB_HOSTS", "")
+			t.Setenv("SCORIX_WEB_ORIGIN", origin)
+			a, err := New(Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, _, err := a.webGuard("8080")
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := strings.TrimPrefix(origin, "http://")
+			name := strings.TrimSuffix(host, ":3000")
+			for h, want := range map[string]bool{host: true, name + ":8080": true, name + ":3001": false, name: false} {
+				if g.allows(h) != want {
+					t.Errorf("Host %s answered: %v, want %v", h, !want, want)
+				}
+			}
+		})
+	}
+}
