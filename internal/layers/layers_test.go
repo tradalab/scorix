@@ -89,6 +89,7 @@ var tiers = map[string]int{
 	"internal/layers":       tool,
 	"mobile/...":            tool,
 	"internal/atdevice":     base,
+	"workload":              library,
 	"oauth":                 library,
 	"webreq":                library,
 }

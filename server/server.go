@@ -22,6 +22,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/tradalab/scorix/observe"
+	"github.com/tradalab/scorix/workload"
 )
 
 type Options struct {
@@ -310,9 +311,9 @@ func (s *Server) handler() http.Handler {
 		}
 	})
 	if s.opt.Log == nil {
-		return s.mux
+		return workload.Capture(s.mux)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return workload.Capture(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w}
 		stream := new(bool)
@@ -333,7 +334,7 @@ func (s *Server) handler() http.Handler {
 			msg = "stream"
 		}
 		s.opt.Log.LogAttrs(r.Context(), slog.LevelInfo, msg, attrs...)
-	})
+	}))
 }
 
 // ListenAndRun listens on Options.Addr and calls Run.
