@@ -56,3 +56,22 @@ func TestLoadUndeclaredModuleStrict(t *testing.T) {
 		t.Fatalf("strict LoadAll with Capable module: %v", err)
 	}
 }
+
+type namedMod struct{ name string }
+
+func (n namedMod) Name() string        { return n.name }
+func (namedMod) OnLoad(*Context) error { return nil }
+
+type firstMod struct{ namedMod }
+
+func (firstMod) LoadFirst() {}
+
+func TestAModuleThatLoadsFirstIsAheadOfEarlierRegistrations(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	for _, mod := range []Module{namedMod{"a"}, firstMod{namedMod{"u1"}}, namedMod{"b"}, firstMod{namedMod{"u2"}}} {
+		m.Register(mod)
+	}
+	if got := strings.Join(m.order, ","); got != "u1,u2,a,b" {
+		t.Fatalf("load order %s; a module failing before the updater would keep a broken release from being rolled back", got)
+	}
+}

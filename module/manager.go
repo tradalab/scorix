@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/tradalab/scorix/config"
@@ -48,7 +49,24 @@ func (m *Manager) Register(mod Module) {
 	defer m.mu.Unlock()
 	m.registry.Register(mod)
 	m.states[mod.Name()] = StateRegistered
+	if _, first := mod.(FirstLoader); first {
+		at := 0
+		for at < len(m.order) && m.loadsFirst(m.order[at]) {
+			at++
+		}
+		m.order = slices.Insert(m.order, at, mod.Name())
+		return
+	}
 	m.order = append(m.order, mod.Name())
+}
+
+func (m *Manager) loadsFirst(name string) bool {
+	mod, ok := m.registry.Get(name)
+	if !ok {
+		return false
+	}
+	_, first := mod.(FirstLoader)
+	return first
 }
 
 // Reads the EMBEDDED config only - sealed against the runtime overlay: letting an

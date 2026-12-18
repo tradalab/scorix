@@ -7,6 +7,10 @@ type Module interface {
 	OnLoad(ctx *Context) error
 }
 
+// FirstLoader is loaded before every module without it, whatever order they were registered in,
+// so a module that fails its OnLoad cannot stop it from running.
+type FirstLoader interface{ LoadFirst() }
+
 // Starter runs after every module has loaded.
 type Starter interface{ OnStart() error }
 
