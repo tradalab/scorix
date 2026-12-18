@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.9.2
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/pressly/goose/v3 v3.27.1
-	github.com/tradalab/scorix v0.0.0-00010101000000-000000000000
+	github.com/tradalab/scorix v0.46.0
 	golang.org/x/crypto v0.57.0
 	google.golang.org/protobuf v1.36.11
 	modernc.org/sqlite v1.52.0

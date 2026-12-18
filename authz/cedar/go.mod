@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/cedar-policy/cedar-go v1.9.4
-	github.com/tradalab/scorix v0.0.0-00010101000000-000000000000
+	github.com/tradalab/scorix v0.46.0
 )
 
 require (
