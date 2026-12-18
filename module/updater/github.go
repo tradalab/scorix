@@ -13,6 +13,7 @@ type GitHubProvider struct {
 	repo        string
 	apiURL      string
 	manifestURL string
+	client      *http.Client
 }
 
 const releaseManifest = "appcast.json"
@@ -34,6 +35,7 @@ type githubRelease struct {
 type githubAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
+	APIURL             string `json:"url"`
 }
 
 func (p *GitHubProvider) CheckForUpdate(ctx context.Context, currentVersion, platformKey string) (*Result, error) {
@@ -41,32 +43,71 @@ func (p *GitHubProvider) CheckForUpdate(ctx context.Context, currentVersion, pla
 		return nil, fmt.Errorf("github_repo not configured")
 	}
 
+	if p.client != nil {
+		return p.checkPrivate(ctx, currentVersion, platformKey)
+	}
 	fromManifest, err := NewAppcastProvider(p.manifestURL).CheckForUpdate(ctx, currentVersion, platformKey)
 	var status httpStatusError
 	if !errors.As(err, &status) || status != http.StatusNotFound {
 		return fromManifest, err
 	}
 
-	apiURL := p.apiURL
-
-	headers := map[string]string{
-		"Accept": "application/vnd.github.v3+json",
-	}
-
-	body, err := httpGet(ctx, defaultClient(), apiURL, headers)
+	release, err := p.latest(ctx, defaultClient())
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch github releases: %w", err)
+		return nil, err
 	}
+	return p.fromAssets(ctx, defaultClient(), release, currentVersion, platformKey)
+}
 
+func (p *GitHubProvider) latest(ctx context.Context, c *http.Client) (githubRelease, error) {
 	var release githubRelease
+	body, err := httpGet(ctx, c, p.apiURL, map[string]string{"Accept": "application/vnd.github.v3+json"})
+	if err != nil {
+		return release, fmt.Errorf("failed to fetch github releases: %w", err)
+	}
 	if err := json.Unmarshal(body, &release); err != nil {
-		return nil, fmt.Errorf("failed to parse github release: %w", err)
+		return release, fmt.Errorf("failed to parse github release: %w", err)
 	}
-
 	if release.TagName == "" {
-		return nil, fmt.Errorf("no tag_name found in release")
+		return release, fmt.Errorf("no tag_name found in release")
 	}
+	return release, nil
+}
 
+func (p *GitHubProvider) checkPrivate(ctx context.Context, currentVersion, platformKey string) (*Result, error) {
+	release, err := p.latest(ctx, p.client)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]string{}
+	for i, a := range release.Assets {
+		byName[a.Name] = a.APIURL
+		release.Assets[i].BrowserDownloadURL = a.APIURL
+	}
+	manifest, ok := byName[releaseManifest]
+	if !ok {
+		return p.fromAssets(ctx, p.client, release, currentVersion, platformKey)
+	}
+	body, err := httpGet(ctx, p.client, manifest, binaryAsset)
+	if err != nil {
+		return nil, fmt.Errorf("fetch %s of release %s: %w", releaseManifest, release.TagName, err)
+	}
+	res, err := readAppcast(body, currentVersion, platformKey)
+	if err != nil || !res.HasUpdate {
+		return res, err
+	}
+	for i, raw := range res.ArtifactURLs {
+		name := raw[strings.LastIndexByte(raw, '/')+1:]
+		if res.ArtifactURLs[i], ok = byName[name]; !ok {
+			return nil, fmt.Errorf("release %s has no asset %q that its %s names", release.TagName, name, releaseManifest)
+		}
+	}
+	return res, nil
+}
+
+var binaryAsset = map[string]string{"Accept": "application/octet-stream"}
+
+func (p *GitHubProvider) fromAssets(ctx context.Context, c *http.Client, release githubRelease, currentVersion, platformKey string) (*Result, error) {
 	if !isNewer(release.TagName, currentVersion) {
 		return &Result{HasUpdate: false}, ErrNoUpdate
 	}
@@ -99,7 +140,7 @@ func (p *GitHubProvider) CheckForUpdate(ctx context.Context, currentVersion, pla
 	}
 
 	if sigURL != "" {
-		sigBody, err := httpGet(ctx, defaultClient(), sigURL, nil)
+		sigBody, err := httpGet(ctx, c, sigURL, binaryAsset)
 		if err == nil && len(sigBody) > 0 {
 			res.SigBase64 = strings.TrimSpace(string(sigBody))
 		}

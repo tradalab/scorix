@@ -111,8 +111,9 @@ func (m *UpdaterModule) InstallUpdate(ctx context.Context) (*Result, error) {
 	}
 	prev := m.readFloor()
 	m.writeFloor(res.NewVersion)
-	if err := runInstaller(ctx, res.LocalPath, res.Elevate); err != nil {
+	if err := runInstaller(ctx, res.LocalPath, res.Elevate, m.beginTrial(res, prev)); err != nil {
 		m.restoreFloor(prev)
+		m.endTrial()
 		m.flow.mu.Lock()
 		m.flow.staged = res
 		m.flow.mu.Unlock()
@@ -178,6 +179,7 @@ func (m *UpdaterModule) Channel(context.Context) (*ChannelInfo, error) {
 }
 
 func (m *UpdaterModule) OnStop() error {
+	m.settleTrial()
 	m.flow.mu.Lock()
 	staged, due := m.flow.staged, m.flow.installOnQuit
 	m.flow.staged, m.flow.installOnQuit = nil, false
@@ -189,7 +191,8 @@ func (m *UpdaterModule) OnStop() error {
 		logger.Info(fmt.Sprintf("[updater] install on quit refused: %v", err))
 		return err
 	}
-	if err := installAtQuit(staged.LocalPath, staged.Elevate); err != nil {
+	if err := installAtQuit(staged.LocalPath, staged.Elevate, m.beginTrial(staged, m.readFloor())); err != nil {
+		m.endTrial()
 		logger.Info(fmt.Sprintf("[updater] install on quit failed: %v", err))
 		return err
 	}
@@ -233,7 +236,13 @@ func (m *UpdaterModule) check(ctx context.Context, manual bool) (*Result, error)
 		return res, err
 	}
 	res.Channel = m.channel()
-	if manual || res.Critical {
+	if manual {
+		return res, nil
+	}
+	if failed := m.readState(failedFile); failed != "" && ensureV(failed) == ensureV(res.NewVersion) {
+		return &Result{HasUpdate: false, NewVersion: res.NewVersion, Notes: res.Notes}, ErrNoUpdate
+	}
+	if res.Critical {
 		return res, nil
 	}
 	if skip := m.readState("updater_skip"); skip != "" && ensureV(skip) == ensureV(res.NewVersion) {
@@ -281,7 +290,7 @@ func (m *UpdaterModule) channel() string {
 
 func (m *UpdaterModule) providerNow() UpdateProvider {
 	if c := m.channel(); c != "" && m.cfg.Provider != "github" {
-		return appcastChain(m.cfg.Channels[c])
+		return appcastChain(m.cfg.Channels[c], m.feedClient())
 	}
 	return m.provider
 }
@@ -370,7 +379,7 @@ func (m *UpdaterModule) stage(ctx context.Context, res *Result) (string, error) 
 	if err != nil {
 		return "", fmt.Errorf("parse url: %w", err)
 	}
-	dst := filepath.Join(dir, "installer"+safeInstallerExt(filepath.Ext(u.Path)))
+	dst := filepath.Join(dir, "installer"+installerExt(u.Path, res.Format))
 
 	var errs []error
 	ok := false
@@ -423,9 +432,13 @@ func (m *UpdaterModule) fetchTo(ctx context.Context, rawurl, dst, version string
 			m.emit("progress", Progress{Version: version, Done: p.Done, Total: p.Total})
 		}
 	}
-	c := downloadClient()
+	c := m.authorized(downloadClient())
 	open := fetch.HTTP(c, func(ctx context.Context) (*http.Request, error) {
-		return http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
+		if err == nil {
+			req.Header.Set("Accept", binaryAsset["Accept"])
+		}
+		return req, err
 	})
 	err := fetch.Fetch(sctx, dst, fetch.File{Size: -1}, open, fetch.Options{Progress: progress})
 	if cause := context.Cause(sctx); err != nil && errors.Is(cause, ErrDownloadStalled) {

@@ -48,7 +48,7 @@ func TestSwappingTheAppImageLeavesNoBackupAndNoDownloadDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := swapAppImage(newPath, target); err != nil {
+	if err := swapAppImage(newPath, target, false); err != nil {
 		t.Fatal(err)
 	}
 

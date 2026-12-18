@@ -68,6 +68,12 @@ func (env installEnv) runningAppImage() string {
 }
 
 func installFormat(env installEnv) string {
+	if env.goos == "windows" {
+		if i := strings.LastIndexByte(env.exe, '\\'); i > 0 && env.exists(env.exe[:i]+`\uninstall.exe`) {
+			return "nsis"
+		}
+		return ""
+	}
 	if env.goos != "linux" {
 		return ""
 	}

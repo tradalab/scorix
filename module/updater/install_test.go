@@ -48,7 +48,7 @@ func TestFullUpdateRemovesTheArtifactWhenTheInstallerFails(t *testing.T) {
 
 	var handed string
 	old := runInstaller
-	runInstaller = func(_ context.Context, path string, _ bool) error {
+	runInstaller = func(_ context.Context, path string, _ bool, _ string) error {
 		handed = path
 		return errors.New("user cancelled")
 	}
@@ -75,7 +75,7 @@ func TestFullUpdateKeepsTheFloorWhenTheInstallerFails(t *testing.T) {
 	m := updaterOfferedAnUpdate(t)
 
 	old := runInstaller
-	runInstaller = func(context.Context, string, bool) error { return errors.New("user cancelled") }
+	runInstaller = func(context.Context, string, bool, string) error { return errors.New("user cancelled") }
 	t.Cleanup(func() { runInstaller = old })
 
 	if _, err := m.FullUpdate(context.Background()); err == nil {
@@ -110,7 +110,7 @@ func TestFullUpdateRaisesTheFloorWhenTheInstallerRuns(t *testing.T) {
 
 	var sawFloor string
 	old := runInstaller
-	runInstaller = func(context.Context, string, bool) error {
+	runInstaller = func(context.Context, string, bool, string) error {
 		sawFloor = m.readFloor() // what a process that never returns would leave behind
 		return nil
 	}

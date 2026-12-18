@@ -41,7 +41,7 @@ func TestACopyInstalledByAptIsToldTheCommandAndDownloadsNothing(t *testing.T) {
 	asInstalled(t, installEnv{goos: "linux", exe: "/usr/bin/s3hub", exists: func(p string) bool { return p == "/etc/apt/sources.list.d/s3hub.list" }})
 	ran := false
 	oldRun := runInstaller
-	runInstaller = func(context.Context, string, bool) error { ran = true; return nil }
+	runInstaller = func(context.Context, string, bool, string) error { ran = true; return nil }
 	t.Cleanup(func() { runInstaller = oldRun })
 
 	check, err := m.CheckForUpdate(context.Background())

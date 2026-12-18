@@ -37,6 +37,7 @@ type Config struct {
 	// that shipped before the rotation.
 	PublicKeysBase64 []string            `json:"public_keys_base_64"`
 	Channels         map[string][]string `json:"channels"` // name -> endpoints; endpoints is the default channel
+	AuthHosts        []string            `json:"auth_hosts"`
 	ForceElevate     bool                `json:"force_elevate"`
 	CurrentVersion   string              `json:"current_version"`
 }
@@ -83,6 +84,8 @@ type UpdaterModule struct {
 	dataDir  string // holds the anti-rollback floor file; empty -> fallback under os.UserConfigDir()
 	ipc      *module.ModuleIPC
 	flow     flowState
+	auth     Auth
+	trial    trialRun
 }
 
 func New() *UpdaterModule {
@@ -118,12 +121,21 @@ func (m *UpdaterModule) OnLoad(ctx *module.Context) error {
 		m.cfg.PlatformKey = fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH) // e.g. windows-amd64
 	}
 
+	if err := m.checkEndpoints(); err != nil {
+		return err
+	}
 	if m.cfg.Provider == "github" {
-		m.provider = NewGitHubProvider(m.cfg.GitHubRepo)
+		gh := NewGitHubProvider(m.cfg.GitHubRepo)
+		m.provider = gh
+		gh.client = m.feedClient()
 		logger.Info(fmt.Sprintf("[updater] using GitHub provider: repo=%s, platform=%s", m.cfg.GitHubRepo, m.cfg.PlatformKey))
 	} else {
-		m.provider = appcastChain(m.cfg.Endpoints)
+		m.provider = appcastChain(m.cfg.Endpoints, m.feedClient())
 		logger.Info(fmt.Sprintf("[updater] using Appcast provider: %d endpoint(s), platform=%s", len(m.cfg.Endpoints), m.cfg.PlatformKey))
+	}
+
+	if ctx.App != nil {
+		m.loadTrial()
 	}
 
 	m.ipc = ctx.IPC
@@ -137,6 +149,7 @@ func (m *UpdaterModule) OnLoad(ctx *module.Context) error {
 	module.Expose(m, "SkipVersion", ctx.IPC, module.AtDevice())
 	module.Expose(m, "SetChannel", ctx.IPC, module.AtDevice())
 	module.Expose(m, "Channel", ctx.IPC, module.AtDevice())
+	module.Expose(m, "FailedVersion", ctx.IPC, module.AtDevice())
 
 	return nil
 }
@@ -146,6 +159,13 @@ func defaultClient() *http.Client {
 		Timeout:       30 * time.Second,
 		CheckRedirect: secureRedirect,
 	}
+}
+
+func (m *UpdaterModule) feedClient() *http.Client {
+	if m.auth == nil {
+		return nil
+	}
+	return m.authorized(defaultClient())
 }
 
 // No overall timeout: one covers reading the body, so an installer that takes longer than it
@@ -355,6 +375,15 @@ func safeInstallerExt(ext string) string {
 	}
 }
 
+var formatExt = map[string]string{"msi": ".msi", "nsis": ".exe", "dmg": ".dmg", "appimage": ".AppImage"}
+
+func installerExt(path, format string) string {
+	if ext, ok := formatExt[format]; ok && filepath.Ext(path) == "" {
+		return ext
+	}
+	return safeInstallerExt(filepath.Ext(path))
+}
+
 func (m *UpdaterModule) VerifyEd25519(publicKeyB64, signatureB64 string, payload []byte) error {
 	return verifyEd25519(publicKeyB64, signatureB64, payload)
 }
@@ -383,19 +412,46 @@ func verifyEd25519(publicKeyB64, signatureB64 string, payload []byte) error {
 
 // Test seam. On darwin/linux the real one self-replaces and os.Exit()s after scheduling a
 // relaunch - it does NOT return on success.
-var runInstaller = RunInstaller
+var runInstaller = runInstallerKeeping
 
 func RunInstaller(ctx context.Context, path string, elevate bool) error {
+	return runInstallerKeeping(ctx, path, elevate, "")
+}
+
+func runInstallerKeeping(ctx context.Context, path string, elevate bool, marker string) error {
 	switch runtime.GOOS {
 	case "windows":
+		if env := installEnvNow(); isNSIS(path) && installFormat(env) == "nsis" {
+			return runInstallerNSIS(ctx, path, env.exe)
+		}
 		return runInstallerWindows(ctx, path, elevate)
 	case "darwin":
-		return runInstallerDarwin(ctx, path, true)
+		return runInstallerDarwin(ctx, path, true, marker)
 	case "linux":
-		return runInstallerLinux(ctx, path, true)
+		return runInstallerLinux(ctx, path, true, marker)
 	default:
 		return fmt.Errorf("auto-install not supported on %s", runtime.GOOS)
 	}
+}
+
+func runInstallerNSIS(ctx context.Context, path, running string) error {
+	exe, args := installerCommand(path)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir = filepath.Dir(path)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("installer: %w", err)
+	}
+	if err := startAfterExitWindows(os.Getpid(), running); err != nil {
+		logger.Warn(fmt.Sprintf("[updater] update installed; start the app again by hand: %v", err))
+		return nil
+	}
+	logger.Info("[updater] update installed; relaunching")
+	os.Exit(0)
+	return nil
+}
+
+func isNSIS(path string) bool {
+	return strings.EqualFold(filepath.Ext(strings.Trim(path, `"`)), ".exe")
 }
 
 func runInstallerWindows(ctx context.Context, path string, elevate bool) error {
@@ -468,7 +524,7 @@ func msiExitMeaning(code int) string {
 	return ""
 }
 
-func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool) error {
+func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool, marker string) error {
 	appPath, err := currentMacAppBundle()
 	if err != nil {
 		return err
@@ -502,53 +558,63 @@ func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool) erro
 		_ = os.Rename(backup, appPath) // rollback
 		return fmt.Errorf("install new app: %w", err)
 	}
-	_ = os.RemoveAll(backup)
+	if marker == "" {
+		_ = os.RemoveAll(backup)
+	}
 
 	hdiutilDetach(mount) // explicit: os.Exit below skips the deferred detach
 	if !relaunch {
 		return nil
 	}
-	relaunchAfterExit("open", appPath)
+	if marker != "" {
+		relaunchInstalled(marker, appPath, macRelaunch(appPath, installEnvNow().exe)...)
+	} else {
+		relaunchAfterExit("open", appPath)
+	}
 	logger.Info("[updater] update installed; relaunching")
 	os.Exit(0)
 	return nil
 }
 
-func runInstallerLinux(ctx context.Context, newPath string, relaunch bool) error {
+func runInstallerLinux(ctx context.Context, newPath string, relaunch bool, marker string) error {
 	_ = ctx
 	target := currentLinuxAppImage()
 	if target == "" {
 		return fmt.Errorf("auto-install requires running as an AppImage (the $APPIMAGE path is not set)")
 	}
-	if err := swapAppImage(newPath, target); err != nil {
+	if err := swapAppImage(newPath, target, marker != ""); err != nil {
 		return err
 	}
 	if !relaunch {
 		return nil
 	}
 
-	relaunchAfterExit(target)
+	relaunchInstalled(marker, target, target)
 	logger.Info("[updater] update installed; relaunching")
 	os.Exit(0)
 	return nil
 }
 
-func swapAppImage(newPath, target string) error {
-	if err := os.Chmod(newPath, 0o755); err != nil {
-		return err
-	}
-
-	backup := target + ".old"
-	_ = os.Remove(backup)
-	if err := os.Rename(target, backup); err != nil {
-		return fmt.Errorf("move current AppImage aside: %w", err)
-	}
-	if err := copyFileTo(newPath, target); err != nil {
-		_ = os.Rename(backup, target) // rollback
+func swapAppImage(newPath, target string, keepBackup bool) error {
+	staged := target + ".new"
+	if err := copyFileTo(newPath, staged); err != nil {
+		_ = os.Remove(staged)
 		return fmt.Errorf("install new AppImage: %w", err)
 	}
-	_ = os.Chmod(target, 0o755)
+	_ = os.Chmod(staged, 0o755)
+
+	backup := backupOf(target)
 	_ = os.Remove(backup)
+	if err := os.Rename(target, backup); err != nil {
+		_ = os.Remove(staged)
+		return fmt.Errorf("move current AppImage aside: %w", err)
+	}
+	if err := os.Rename(staged, target); err != nil {
+		return errors.Join(fmt.Errorf("install new AppImage: %w", err), os.Rename(backup, target))
+	}
+	if !keepBackup {
+		_ = os.Remove(backup)
+	}
 	_ = os.Remove(newPath)
 	_ = os.Remove(filepath.Dir(newPath))
 	return nil
@@ -633,6 +699,14 @@ func relaunchAfterExit(args ...string) {
 	_, _ = startAfterExit(os.Getpid(), args...)
 }
 
+func relaunchInstalled(marker, target string, args ...string) {
+	if marker == "" {
+		relaunchAfterExit(args...)
+		return
+	}
+	_, _ = startTrial(os.Getpid(), marker, target, args...)
+}
+
 func startAfterExit(pid int, args ...string) (*exec.Cmd, error) {
 	// Command passed as positional params ("$@"), not interpolated, so no shell
 	// injection; only the integer PID is interpolated.
@@ -679,7 +753,11 @@ func (m *UpdaterModule) checkProvider(ctx context.Context) (*Result, error) {
 	if m.cfg.ForceElevate {
 		res.Elevate = true
 	}
-	res.Install, res.UpdateCommand = detectInstall(installEnvNow())
+	env := installEnvNow()
+	res.Install, res.UpdateCommand = detectInstall(env)
+	if res.Format == "msi" && installFormat(env) == "nsis" {
+		res.Install = InstallManual
+	}
 
 	return res, nil
 }
@@ -716,7 +794,8 @@ func (m *UpdaterModule) FullUpdate(ctx context.Context) (*Result, error) {
 	m.writeFloor(res.NewVersion)
 
 	logger.Info(fmt.Sprintf("[updater] Running installer at: %s", localPath))
-	if err := runInstaller(ctx, localPath, res.Elevate); err != nil {
+	if err := runInstaller(ctx, localPath, res.Elevate, m.beginTrial(res, prevFloor)); err != nil {
+		m.endTrial()
 		// It came back and said no, so this version was never installed: leaving the floor
 		// up would retire it, and a UAC prompt the user closes lands here.
 		m.restoreFloor(prevFloor)
@@ -749,14 +828,14 @@ func (m *UpdaterModule) lookup(ctx context.Context, floor string) (*Result, erro
 	return m.providerNow().CheckForUpdate(ctx, floor, m.cfg.PlatformKey)
 }
 
-func appcastChain(endpoints []string) UpdateProvider {
+func appcastChain(endpoints []string, client *http.Client) UpdateProvider {
 	var provs []UpdateProvider
 	var labels []string
 	for _, u := range endpoints {
 		if u = strings.TrimSpace(u); u == "" {
 			continue
 		}
-		provs = append(provs, NewAppcastProvider(u))
+		provs = append(provs, &AppcastProvider{appcastURL: u, client: client})
 		labels = append(labels, u)
 	}
 	switch len(provs) {
@@ -770,20 +849,20 @@ func appcastChain(endpoints []string) UpdateProvider {
 }
 
 func installerCommand(path string) (string, []string) {
-	if strings.EqualFold(filepath.Ext(strings.Trim(path, `"`)), ".exe") {
+	if isNSIS(path) {
 		return path, []string{"/S"}
 	}
 	return "msiexec.exe", msiexecArgs(path)
 }
 
-func startInstallerAtQuit(path string, elevate bool) error {
+func startInstallerAtQuit(path string, elevate bool, marker string) error {
 	switch runtime.GOOS {
 	case "windows":
 		if strings.ContainsAny(path, "'\"`\r\n") {
 			return fmt.Errorf("refusing to install: unsafe characters in installer path %q", path)
 		}
 		exe, args := installerCommand(path)
-		if !elevate {
+		if !elevate || (isNSIS(path) && installFormat(installEnvNow()) == "nsis") {
 			cmd := exec.Command(exe, args...)
 			cmd.Dir = filepath.Dir(path)
 			return cmd.Start()
@@ -794,9 +873,9 @@ func startInstallerAtQuit(path string, elevate bool) error {
 		cmd.Dir = filepath.Dir(path)
 		return cmd.Start()
 	case "darwin":
-		return runInstallerDarwin(context.Background(), path, false)
+		return runInstallerDarwin(context.Background(), path, false, marker)
 	case "linux":
-		return runInstallerLinux(context.Background(), path, false)
+		return runInstallerLinux(context.Background(), path, false, marker)
 	}
 	return fmt.Errorf("auto-install not supported on %s", runtime.GOOS)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -27,16 +28,25 @@ type PlatformArtifact struct {
 	Signatures       []string `json:"signatures,omitempty"`
 }
 
+// DynamicAppcast is the answer of a server that picks the artifact itself, from an endpoint with
+// {{current_version}}, {{target}}, {{os}}, {{arch}} or {{format}} in it; 204 means up to date.
 type DynamicAppcast struct {
-	URLs            []string `json:"urls"`
-	Version         string   `json:"version"`
-	PubDate         string   `json:"pub_date,omitempty"`
-	Notes           string   `json:"notes,omitempty"`
-	SignatureBase64 string   `json:"signature,omitempty"`
+	URLs               []string `json:"urls"`
+	Version            string   `json:"version"`
+	PubDate            string   `json:"pub_date,omitempty"`
+	Notes              string   `json:"notes,omitempty"`
+	SignatureBase64    string   `json:"signature,omitempty"`
+	Signatures         []string `json:"signatures,omitempty"`
+	Format             string   `json:"format,omitempty"`
+	WithElevatedTask   bool     `json:"with_elevated_task,omitempty"`
+	MinimumVersion     string   `json:"minimum_version,omitempty"`
+	Critical           bool     `json:"critical,omitempty"`
+	PhasedRolloutHours int      `json:"phased_rollout_hours,omitempty"`
 }
 
 type AppcastProvider struct {
 	appcastURL string
+	client     *http.Client
 }
 
 func NewAppcastProvider(url string) *AppcastProvider {
@@ -48,11 +58,22 @@ func (p *AppcastProvider) CheckForUpdate(ctx context.Context, currentVersion, pl
 		return nil, fmt.Errorf("updater: no appcast endpoint configured")
 	}
 
-	body, err := httpGet(ctx, defaultClient(), p.appcastURL, nil)
+	endpoint, err := expandEndpoint(p.appcastURL, currentVersion, platformKey)
 	if err != nil {
 		return nil, err
 	}
+	client := p.client
+	if client == nil {
+		client = defaultClient()
+	}
+	body, err := httpGet(ctx, client, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	return readAppcast(body, currentVersion, platformKey)
+}
 
+func readAppcast(body []byte, currentVersion, platformKey string) (*Result, error) {
 	var stat StaticAppcast
 	if json.Unmarshal(body, &stat) == nil && stat.Version != "" && len(stat.Platforms) > 0 {
 		plat, ok := stat.Platforms[platformKey]
@@ -94,7 +115,12 @@ func (p *AppcastProvider) CheckForUpdate(ctx context.Context, currentVersion, pl
 			Notes:        dyn.Notes,
 			ArtifactURLs: dyn.URLs,
 			SigBase64:    dyn.SignatureBase64,
-			Elevate:      false,
+			Signatures:   dyn.Signatures,
+			Format:       dyn.Format,
+			Elevate:      dyn.WithElevatedTask,
+			Critical:     dyn.Critical || (dyn.MinimumVersion != "" && isNewer(dyn.MinimumVersion, currentVersion)),
+			PubDate:      dyn.PubDate,
+			phasedHours:  dyn.PhasedRolloutHours,
 		}, nil
 	}
 

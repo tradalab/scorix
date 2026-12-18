@@ -146,7 +146,7 @@ func TestInstallUpdateRunsWhatWasDownloaded(t *testing.T) {
 	}
 	var handed string
 	old := runInstaller
-	runInstaller = func(_ context.Context, path string, _ bool) error { handed = path; return nil }
+	runInstaller = func(_ context.Context, path string, _ bool, _ string) error { handed = path; return nil }
 	t.Cleanup(func() { runInstaller = old })
 	if _, err := s.m.InstallUpdate(context.Background()); err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestAnInstallThatFailsKeepsTheDownloadForARetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := runInstaller
-	runInstaller = func(context.Context, string, bool) error { return errors.New("user cancelled") }
+	runInstaller = func(context.Context, string, bool, string) error { return errors.New("user cancelled") }
 	t.Cleanup(func() { runInstaller = old })
 	if _, err := s.m.InstallUpdate(context.Background()); err == nil {
 		t.Fatal("failure reported as success")
@@ -188,7 +188,7 @@ func TestInstallOnQuitInstallsOnlyWhenAsked(t *testing.T) {
 	}
 	var ran string
 	old := installAtQuit
-	installAtQuit = func(path string, _ bool) error { ran = path; return nil }
+	installAtQuit = func(path string, _ bool, _ string) error { ran = path; return nil }
 	t.Cleanup(func() { installAtQuit = old })
 
 	if err := s.m.OnStop(); err != nil || ran != "" {
@@ -428,7 +428,7 @@ func TestAStagedInstallerChangedOnDiskIsRefused(t *testing.T) {
 	}
 	ran := false
 	old := runInstaller
-	runInstaller = func(context.Context, string, bool) error { ran = true; return nil }
+	runInstaller = func(context.Context, string, bool, string) error { ran = true; return nil }
 	t.Cleanup(func() { runInstaller = old })
 	if _, err := s.m.InstallUpdate(context.Background()); err == nil || ran {
 		t.Fatalf("a changed installer ran: err=%v ran=%v", err, ran)
@@ -442,7 +442,7 @@ func TestAStagedInstallerChangedOnDiskIsRefused(t *testing.T) {
 	_ = s.m.InstallOnQuit(context.Background())
 	quit := false
 	oldQ := installAtQuit
-	installAtQuit = func(string, bool) error { quit = true; return nil }
+	installAtQuit = func(string, bool, string) error { quit = true; return nil }
 	t.Cleanup(func() { installAtQuit = oldQ })
 	if err := s.m.OnStop(); err == nil || quit {
 		t.Fatalf("a changed installer ran at quit: err=%v ran=%v", err, quit)
