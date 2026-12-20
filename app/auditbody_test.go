@@ -10,6 +10,7 @@ import (
 
 	"github.com/tradalab/scorix/internal/ipc"
 	"github.com/tradalab/scorix/kernel"
+	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/redact"
 	"github.com/tradalab/scorix/webview"
 )
@@ -94,4 +95,34 @@ func sameJSON(a, b string) bool {
 	xb, _ := json.Marshal(x)
 	yb, _ := json.Marshal(y)
 	return string(xb) == string(yb)
+}
+
+func TestTheDefaultAuditLineNamesTheCallAndNeverCarriesWhatTheUserSent(t *testing.T) {
+	a, err := New(Options{URL: "scorix://app/index.html"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type untagged struct {
+		Password string `json:"password"`
+		Note     string `json:"note"`
+	}
+	a.RequestType("vault:save", (*untagged)(nil))
+	for _, name := range []string{"vault:save", "vault:raw"} {
+		a.Command(name, func(context.Context, json.RawMessage, ipc.Stream) (any, error) { return "ok", nil })
+		a.Rule(name, kernel.Rule{Audit: true})
+		if _, err := a.reg.Invoke(caller(context.Background(), kernel.ViaIPC, LocalPrincipal()), name, json.RawMessage(`{"password":"hunter2-default","note":"diary-default"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Join(logger.Tail(), "\n")
+	for _, name := range []string{"vault:save", "vault:raw"} {
+		if !strings.Contains(lines, name) {
+			t.Errorf("no audit line names %s", name)
+		}
+	}
+	for _, sent := range []string{"hunter2-default", "diary-default"} {
+		if strings.Contains(lines, sent) {
+			t.Errorf("the log carries %q", sent)
+		}
+	}
 }

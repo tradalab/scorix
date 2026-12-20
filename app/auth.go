@@ -257,9 +257,6 @@ func (a *App) audit(ctx context.Context, rec kernel.Audit) {
 	if rec.Decision != "" {
 		fields = append(fields, "decision", rec.Decision)
 	}
-	if body := rec.RequestJSON(); body != "" {
-		fields = append(fields, "request", body)
-	}
 	logger.Info("audit", fields...)
 }
 

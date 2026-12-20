@@ -86,7 +86,8 @@ type Options struct {
 
 	// Policy decides each permission a command's Rule names; nil grants every permission.
 	Policy kernel.Policy
-	// Audit gets every call whose Rule sets Audit, refused ones too; nil writes an "audit" log line.
+	// Audit gets every call whose Rule sets Audit, refused ones too; nil writes an "audit" log line
+	// without the request.
 	Audit kernel.Auditor
 	// Verify asks the person at the device to prove they are there, for unlock and local-bio
 	// step-up; nil uses the biometric prompt, which only Android has.
