@@ -1,6 +1,7 @@
 package idl
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -141,7 +142,7 @@ service S { rpc Do (M) returns (Empty); }`)
 		"counts": {"map[string]int64", "Record<string, number>"},
 		"by_num": {"map[int32]Inner", "Record<string, Inner>"},
 		"flags":  {"map[bool]Priority", "Record<string, Priority>"},
-		"blobs":  {"map[uint64][]byte", "Record<string, Uint8Array>"},
+		"blobs":  {"map[uint64][]byte", "Record<string, string>"},
 	}
 	for _, m := range f.Messages {
 		if m.Name != "M" {
@@ -184,5 +185,28 @@ func TestANestedEnumInAServiceProtoIsToldToMoveToTheTopLevel(t *testing.T) {
 	_, err := Parse("app.proto", "syntax = \"proto3\";\npackage app;\nmessage M { enum K { A = 0; } K k = 1; }\nservice S { rpc Do (M) returns (M); }\n")
 	if err == nil || !strings.Contains(err.Error(), "enum K is declared inside M; declare it at the top level") {
 		t.Fatalf("Parse = %v", err)
+	}
+}
+
+func TestABytesFieldIsTypedAsTheBase64StringThatJSONCarries(t *testing.T) {
+	f := parse(t, `message M { bytes data = 1; repeated bytes parts = 2; }
+service S { rpc Do (M) returns (Empty); }`)
+	want := map[string]string{"data": "string", "parts": "string[]"}
+	for _, m := range f.Messages {
+		if m.Name != "M" {
+			continue
+		}
+		for _, fl := range m.Fields {
+			if fl.TSType != want[fl.Name] {
+				t.Errorf("field %s TS type = %q, want %q", fl.Name, fl.TSType, want[fl.Name])
+			}
+		}
+	}
+	wire, err := json.Marshal(struct{ Data []byte }{[]byte{0xff, 0x00}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(wire) != `{"Data":"/wA="}` {
+		t.Errorf("[]byte goes over JSON as %s, not a base64 string", wire)
 	}
 }

@@ -1027,7 +1027,7 @@ func scalarToTS(name string) string {
 	case "string":
 		return "string"
 	case "bytes":
-		return "Uint8Array"
+		return "string"
 	case "Empty":
 		return "Record<string, never>"
 	}
