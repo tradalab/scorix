@@ -170,14 +170,14 @@ func gpgSigningKey(ctx context.Context, uid string) (pub, priv []byte, fingerpri
 	defer os.RemoveAll(home)
 	defer func() {
 		if hasTool("gpgconf") {
-			_ = exec.Command("gpgconf", "--homedir", home, "--kill", "all").Run()
+			_ = exec.Command("gpgconf", "--homedir", gpgPath(home), "--kill", "all").Run()
 		}
 	}()
 	if err := os.Chmod(home, 0o700); err != nil {
 		return nil, nil, "", err
 	}
 	gpg := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gpg", append([]string{"--homedir", home, "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""}, args...)...)
+		cmd := exec.CommandContext(ctx, "gpg", append([]string{"--homedir", gpgPath(home), "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""}, args...)...)
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		if err := cmd.Run(); err != nil {

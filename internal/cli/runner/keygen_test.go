@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,7 +48,8 @@ func TestKeygenAptMakesAKeyTheReleaseCanSignWith(t *testing.T) {
 		t.Fatalf("public key not written: %v", err)
 	}
 	fi, err := os.Stat(out)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows has no POSIX modes: Stat reports 0666 for any writable file.
+	if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("private key %v mode %v", err, fi)
 	}
 	priv, _ := os.ReadFile(out)
