@@ -12,6 +12,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/tradalab/scorix/internal/ico"
+	"github.com/tradalab/scorix/internal/mac"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
@@ -57,6 +58,7 @@ func (m *manager) New(opts window.Options) (window.Window, error) {
 	}
 	v, err := newView(m.rt, opts)
 	if err != nil {
+		nw.Send(sel("release"))
 		return nil, err
 	}
 	nw.Send(sel("setContentView:"), v.wk)
@@ -78,7 +80,14 @@ func (m *manager) New(opts window.Options) (window.Window, error) {
 	m.byID[id] = w
 	m.mu.Unlock()
 
-	registerWinDelegate(w)
+	if err := registerWinDelegate(w); err != nil {
+		// Without a delegate the window could never report its close, so the app
+		// would never quit after it: refuse it rather than half-open it.
+		m.remove(id)
+		viewByWK.Delete(v.wk)
+		nw.Send(sel("release"))
+		return nil, err
+	}
 	if opts.FileDrop {
 		w.acceptFileDrops()
 	}
@@ -219,6 +228,64 @@ type win struct {
 	closeFired bool // EventClose already fired (windowShouldClose:); windowWillClose: won't re-fire
 	menu       []window.MenuItem
 	ownMenu    bool
+	menuGen    int // bumped by SetMenuBar; see menuBecameKey
+
+	// closed is set in windowWillClose:, where the NSWindow is released. Every
+	// method checks it on the main thread before touching nw: a Go handle that
+	// outlives its window (a saved main window, a tray Show) otherwise messages
+	// freed memory.
+	closed   bool
+	delegate objc.ID
+
+	// The last geometry AppKit reported, for a getter whose main-queue round trip
+	// timed out: a made-up 0x0 would be saved as the window state.
+	lastW, lastH int
+	lastX, lastY int
+}
+
+// native is the NSWindow, or 0 once it has closed. Main thread only.
+func (w *win) native() objc.ID {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0
+	}
+	return w.nw
+}
+
+// do queues fn with the live NSWindow and drops it for a closed one.
+func (w *win) do(fn func(nw objc.ID)) {
+	dispatchMain(func() {
+		if nw := w.native(); nw != 0 {
+			fn(nw)
+		}
+	})
+}
+
+// sync is do, waiting for fn: for a setter a later call depends on.
+func (w *win) sync(fn func(nw objc.ID)) {
+	onMain(func() {
+		if nw := w.native(); nw != 0 {
+			fn(nw)
+		}
+	})
+}
+
+// winVal runs fn with the live NSWindow on the main thread. ok is false for a
+// closed window or a main queue that did not drain.
+func winVal[T any](w *win, fn func(nw objc.ID) T) (v T, ok bool) {
+	type res struct {
+		v  T
+		ok bool
+	}
+	r, ran := onMainOK(func() res {
+		nw := w.native()
+		if nw == 0 {
+			return res{}
+		}
+		return res{fn(nw), true}
+	})
+	return r.v, ran && r.ok
 }
 
 // fireClose dispatches a cancelable EventClose and reports whether a handler
@@ -243,24 +310,24 @@ func (w *win) fireClose() (prevented bool) {
 func (w *win) ID() window.ID      { return w.id }
 func (w *win) View() webview.View { return w.view }
 
-func (w *win) SetTitle(t string) { dispatchMain(func() { w.nw.Send(sel("setTitle:"), nsString(t)) }) }
+func (w *win) SetTitle(t string) { w.do(func(nw objc.ID) { nw.Send(sel("setTitle:"), nsString(t)) }) }
 
 // A frame carries the origin too, so one built from zeros sends the window to the
 // corner. See pinTop for why the top edge is the one held still.
 func (w *win) SetSize(width, height int) {
-	onMain(func() {
-		f, ok := rectOf(w.nw, "frame")
+	w.sync(func(nw objc.ID) {
+		f, ok := rectOf(nw, "frame")
 		if !ok {
 			logger.Warn("wkwebview: cannot read the frame, window not resized")
 			return
 		}
 		// AppKit documents minSize/maxSize for the user's resize, not for setFrame.
-		lo, _ := sizeOf(w.nw, "minSize")
-		hi, _ := sizeOf(w.nw, "maxSize")
+		lo, _ := sizeOf(nw, "minSize")
+		hi, _ := sizeOf(nw, "maxSize")
 		size := clampToLimits(nsSize{W: float64(width), H: float64(height)}, lo, hi)
 		f.Origin.Y = pinTop(f.Origin.Y, f.Size.H, size.H)
 		f.Size = size
-		msgSendSetFrame(w.nw, sel("setFrame:display:"), f, true)
+		msgSendSetFrame(nw, sel("setFrame:display:"), f, true)
 	})
 }
 
@@ -280,34 +347,46 @@ func clampToLimits(s, lo, hi nsSize) nsSize {
 	return s
 }
 
+// Size answers the last size AppKit reported when it cannot ask now (the window
+// has closed, or the main queue did not drain).
 func (w *win) Size() (int, int) {
-	sz := onMainVal(func() nsSize {
-		f, _ := rectOf(w.nw, "frame")
+	sz, ok := winVal(w, func(nw objc.ID) nsSize {
+		f, _ := rectOf(nw, "frame")
 		return f.Size
 	})
-	return int(sz.W), int(sz.H)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ok && sz.W > 0 && sz.H > 0 {
+		w.lastW, w.lastH = int(sz.W), int(sz.H)
+	}
+	return w.lastW, w.lastH
 }
 
 func (w *win) Position() (int, int) {
-	p := onMainVal(func() nsPoint {
-		f, ok := rectOf(w.nw, "frame")
+	p, ok := winVal(w, func(nw objc.ID) *nsPoint {
+		f, ok := rectOf(nw, "frame")
 		if !ok {
-			return nsPoint{}
+			return nil
 		}
 		y := f.Origin.Y
 		if h, ok := primaryScreenHeight(); ok {
 			y = flipY(h, f.Origin.Y, f.Size.H)
 		}
-		return nsPoint{X: f.Origin.X, Y: y}
+		return &nsPoint{X: f.Origin.X, Y: y}
 	})
-	return int(p.X), int(p.Y)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if ok && p != nil {
+		w.lastX, w.lastY = int(p.X), int(p.Y)
+	}
+	return w.lastX, w.lastY
 }
 
 // The caller's y is measured from the TOP; passing it straight through put the
 // window at the wrong end of the screen.
 func (w *win) SetPosition(x, y int) {
-	onMain(func() {
-		f, ok := rectOf(w.nw, "frame")
+	w.sync(func(nw objc.ID) {
+		f, ok := rectOf(nw, "frame")
 		if !ok {
 			logger.Warn("wkwebview: cannot read the frame, window not moved")
 			return
@@ -316,7 +395,7 @@ func (w *win) SetPosition(x, y int) {
 		if h, ok := primaryScreenHeight(); ok {
 			oy = flipY(h, float64(y), f.Size.H)
 		}
-		w.nw.Send(sel("setFrameOrigin:"), nsPoint{X: float64(x), Y: oy})
+		nw.Send(sel("setFrameOrigin:"), nsPoint{X: float64(x), Y: oy})
 	})
 }
 
@@ -328,30 +407,30 @@ func flipY(screenH, y, winH float64) float64 { return screenH - (y + winH) }
 // window upwards, so without this a resize walks the title bar down the screen.
 func pinTop(originY, oldH, newH float64) float64 { return originY + oldH - newH }
 
-// onMain: a queued setter would land after the SetSize it must bound.
+// sync: a queued setter would land after the SetSize it must bound.
 func (w *win) SetMinSize(width, height int) {
-	onMain(func() { w.nw.Send(sel("setMinSize:"), nsSize{W: float64(width), H: float64(height)}) })
+	w.sync(func(nw objc.ID) { nw.Send(sel("setMinSize:"), nsSize{W: float64(width), H: float64(height)}) })
 }
 
 func (w *win) SetMaxSize(width, height int) {
 	s := nsSize{W: float64(orUnlimited(width)), H: float64(orUnlimited(height))}
-	onMain(func() { w.nw.Send(sel("setMaxSize:"), s) })
+	w.sync(func(nw objc.ID) { nw.Send(sel("setMaxSize:"), s) })
 }
 
-func (w *win) Center() { dispatchMain(func() { w.nw.Send(sel("center")) }) }
+func (w *win) Center() { w.do(func(nw objc.ID) { nw.Send(sel("center")) }) }
 
 func (w *win) Show() {
-	dispatchMain(func() {
-		w.nw.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
-		w.rt.app.Send(sel("activateIgnoringOtherApps:"), true)
+	w.do(func(nw objc.ID) {
+		nw.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
+		activateApp(w.rt.app)
 	})
 }
 
-func (w *win) Hide() { dispatchMain(func() { w.nw.Send(sel("orderOut:"), objc.ID(0)) }) }
+func (w *win) Hide() { w.do(func(nw objc.ID) { nw.Send(sel("orderOut:"), objc.ID(0)) }) }
 
-func (w *win) Focus() { dispatchMain(func() { w.nw.Send(sel("makeKeyAndOrderFront:"), objc.ID(0)) }) }
+func (w *win) Focus() { w.do(func(nw objc.ID) { nw.Send(sel("makeKeyAndOrderFront:"), objc.ID(0)) }) }
 
-func (w *win) Minimize() { dispatchMain(func() { w.nw.Send(sel("miniaturize:"), objc.ID(0)) }) }
+func (w *win) Minimize() { w.do(func(nw objc.ID) { nw.Send(sel("miniaturize:"), objc.ID(0)) }) }
 
 // zoom: is a TOGGLE like toggleFullScreen:, so Maximize on an already zoomed
 // window used to un-zoom it.
@@ -360,9 +439,9 @@ func (w *win) Maximize() { w.zoomTo(true) }
 func (w *win) Unmaximize() { w.zoomTo(false) }
 
 func (w *win) zoomTo(on bool) {
-	onMain(func() {
-		if isYes(w.nw, "isZoomed") != on {
-			w.nw.Send(sel("zoom:"), objc.ID(0))
+	w.sync(func(nw objc.ID) {
+		if isYes(nw, "isZoomed") != on {
+			nw.Send(sel("zoom:"), objc.ID(0))
 		}
 	})
 }
@@ -370,21 +449,21 @@ func (w *win) zoomTo(on bool) {
 // Restore is "back to normal" everywhere else - SW_RESTORE un-minimises AND
 // un-maximises - so de-miniaturising alone left a zoomed window zoomed.
 func (w *win) Restore() {
-	onMain(func() {
-		if isYes(w.nw, "isMiniaturized") {
-			w.nw.Send(sel("deminiaturize:"), objc.ID(0))
+	w.sync(func(nw objc.ID) {
+		if isYes(nw, "isMiniaturized") {
+			nw.Send(sel("deminiaturize:"), objc.ID(0))
 		}
-		if isYes(w.nw, "isZoomed") {
-			w.nw.Send(sel("zoom:"), objc.ID(0))
+		if isYes(nw, "isZoomed") {
+			nw.Send(sel("zoom:"), objc.ID(0))
 		}
 	})
 }
 
 func (w *win) StartDrag() {
-	dispatchMain(func() {
+	w.do(func(nw objc.ID) {
 		app := objc.ID(cls("NSApplication")).Send(sel("sharedApplication"))
 		if ev := app.Send(sel("currentEvent")); ev != 0 {
-			w.nw.Send(sel("performWindowDragWithEvent:"), ev)
+			nw.Send(sel("performWindowDragWithEvent:"), ev)
 		}
 	})
 }
@@ -392,9 +471,9 @@ func (w *win) StartDrag() {
 // toggleFullScreen: is a TOGGLE, so calling it for a state the window is already
 // in does the opposite of what the caller asked.
 func (w *win) SetFullscreen(on bool) {
-	onMain(func() {
-		if w.fullscreen() != on {
-			w.nw.Send(sel("toggleFullScreen:"), objc.ID(0))
+	w.sync(func(nw objc.ID) {
+		if fullscreen(nw) != on {
+			nw.Send(sel("toggleFullScreen:"), objc.ID(0))
 		}
 	})
 }
@@ -402,12 +481,13 @@ func (w *win) SetFullscreen(on bool) {
 // NSWindowStyleMaskFullScreen: AppKit has no fullscreen property of its own.
 const nsWindowStyleFullScreen uint64 = 1 << 14
 
-func (w *win) fullscreen() bool {
-	return objc.Send[uint64](w.nw, sel("styleMask"))&nsWindowStyleFullScreen != 0
+func fullscreen(nw objc.ID) bool {
+	return objc.Send[uint64](nw, sel("styleMask"))&nsWindowStyleFullScreen != 0
 }
 
 func (w *win) IsFullscreen() bool {
-	return onMainVal(func() bool { return w.fullscreen() })
+	v, _ := winVal(w, fullscreen)
+	return v
 }
 
 func (w *win) SetAlwaysOnTop(on bool) {
@@ -415,34 +495,40 @@ func (w *win) SetAlwaysOnTop(on bool) {
 	if on {
 		level = 3 // NSFloatingWindowLevel
 	}
-	dispatchMain(func() { w.nw.Send(sel("setLevel:"), level) })
+	w.do(func(nw objc.ID) { nw.Send(sel("setLevel:"), level) })
 }
 
 func (w *win) IsAlwaysOnTop() bool {
-	return onMainVal(func() bool { return objc.Send[int64](w.nw, sel("level")) > 0 })
+	v, _ := winVal(w, func(nw objc.ID) bool { return objc.Send[int64](nw, sel("level")) > 0 })
+	return v
 }
 
 func (w *win) IsVisible() bool {
-	return onMainVal(func() bool { return isYes(w.nw, "isVisible") })
+	v, _ := winVal(w, func(nw objc.ID) bool { return isYes(nw, "isVisible") })
+	return v
 }
 
 // Asked of AppKit rather than tracked, so it stays right when the USER
 // minimises or zooms the window instead of the app doing it.
 func (w *win) State() window.State {
-	return onMainVal(func() window.State {
+	v, ok := winVal(w, func(nw objc.ID) window.State {
 		switch {
-		case isYes(w.nw, "isMiniaturized"):
+		case isYes(nw, "isMiniaturized"):
 			return window.StateMinimized
-		case w.fullscreen():
+		case fullscreen(nw):
 			return window.StateFullscreen
-		case isYes(w.nw, "isZoomed"):
+		case isYes(nw, "isZoomed"):
 			return window.StateMaximized
 		}
 		return window.StateNormal
 	})
+	if !ok {
+		return window.StateNormal
+	}
+	return v
 }
 
-func (w *win) Close() { dispatchMain(func() { w.nw.Send(sel("close")) }) }
+func (w *win) Close() { w.do(func(nw objc.ID) { nw.Send(sel("close")) }) }
 
 func (w *win) SetHideOnClose(on bool) {
 	w.mu.Lock()
@@ -468,22 +554,23 @@ func (w *win) fire(evt window.Event) {
 
 var (
 	winDelegateOnce sync.Once
+	winDelegateErr  error
 	winByDelegate   sync.Map // delegate objc.ID -> *win
 )
 
-func registerWinDelegate(w *win) {
+func registerWinDelegate(w *win) error {
 	winDelegateOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, winDelegateErr = mac.DefineClass(
 			"ScorixWindowDelegate",
 			cls("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("NSWindowDelegate")},
-			nil,
+			[]string{"NSWindowDelegate"},
 			[]objc.MethodDef{
 				{
 					// hide-on-close: intercept before the window is destroyed
 					Cmd: sel("windowShouldClose:"),
-					Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) bool {
-						defer recoverCB("windowShouldClose:")
+					Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) (should bool) {
+						// A panic must not leave a window the user can never close.
+						defer recoverCBThen("windowShouldClose:", func() { should = true })
 						v, ok := winByDelegate.Load(self)
 						if !ok {
 							return true
@@ -513,19 +600,25 @@ func registerWinDelegate(w *win) {
 						w := v.(*win)
 						winByDelegate.Delete(self)
 						w.forgetFileDrops()
-						viewByWK.Delete(w.view.wk)    // drop the Go-side view pin
+						viewByWK.Delete(w.view.wk) // drop the Go-side view pin
+						w.mu.Lock()
+						w.closed = true
+						fired := w.closeFired
+						w.mu.Unlock()
+						// The delegate is unassigned before it goes: AppKit holds it
+						// weakly and would message it after release.
+						w.nw.Send(sel("setDelegate:"), objc.ID(0))
+						self.Send(sel("autorelease"))
 						w.nw.Send(sel("autorelease")) // we owned it (setReleasedWhenClosed:false)
 						// PreventDefault was already offered by windowShouldClose: (which
 						// sets closeFired when the close proceeds). Programmatic -close
 						// skips windowShouldClose:, so fire EventClose here if it didn't.
-						w.mu.Lock()
-						fired := w.closeFired
-						w.mu.Unlock()
 						if !fired {
 							w.fire(window.EventClose)
 						}
 						if w.rt.manager.remove(w.id) == 0 {
-							w.rt.Quit()
+							// Off AppKit's call: BeforeQuit handlers are app code.
+							go w.rt.Quit()
 						}
 					},
 				},
@@ -559,11 +652,18 @@ func registerWinDelegate(w *win) {
 				},
 			},
 		)
-		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register window delegate: %v", err))
-		}
 	})
+	if winDelegateErr != nil {
+		return fmt.Errorf("wkwebview: window delegate: %w", winDelegateErr)
+	}
 	d := objc.ID(cls("ScorixWindowDelegate")).Send(sel("new"))
+	if d == 0 {
+		return fmt.Errorf("wkwebview: window delegate: +new answered nil")
+	}
+	w.mu.Lock()
+	w.delegate = d
+	w.mu.Unlock()
 	winByDelegate.Store(d, w)
 	w.nw.Send(sel("setDelegate:"), d)
+	return nil
 }

@@ -9,7 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # macos-14 pins Sonoma: protocols missing there (a NULL from objc_getProtocol)
+        # crashed every window on key, and only internal/mac's tests catch that.
+        os: [windows-latest, ubuntu-latest, macos-latest, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -189,10 +191,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest, macos-14]
     runs-on: ${{ matrix.os }}
     # A probe, not a gate, until this job has a green run on record.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

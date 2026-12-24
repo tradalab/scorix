@@ -3,11 +3,16 @@
 // Package mac is the Objective-C runtime access shared by the macOS modules
 // (status bar, notifications) through purego, with no CGO.
 //
-// internal/driver/wkwebview keeps its own msgSend helpers and takes only NewBlock from here.
+// It is also the one place classes are defined (DefineClass), protocols looked up
+// (Protocols), blocks built and invoked (NewBlock, CallBlock) and super sends made
+// (SendSuper): internal/driver/wkwebview keeps its own typed msgSend bindings and
+// main-queue plumbing, and takes those from here. A test keeps the raw purego
+// calls for them out of every other package.
 package mac
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -35,6 +40,9 @@ var (
 	sendSize     func(objc.ID, objc.SEL, Size)
 	sendBytesLen func(objc.ID, objc.SEL, unsafe.Pointer, uint64) objc.ID
 	sendOptsBlk  func(objc.ID, objc.SEL, uint64, uintptr) objc.ID
+	// objc_msgSendSuper takes a struct objc_super * naming the superclass to
+	// start the lookup from.
+	sendSuperID func(*objcSuper, objc.SEL, objc.ID) uint64
 
 	poolPush func() uintptr
 	poolPop  func(uintptr)
@@ -64,6 +72,7 @@ func Init() error {
 		purego.RegisterLibFunc(&sendSize, libobjc, "objc_msgSend")
 		purego.RegisterLibFunc(&sendBytesLen, libobjc, "objc_msgSend")
 		purego.RegisterLibFunc(&sendOptsBlk, libobjc, "objc_msgSend")
+		purego.RegisterLibFunc(&sendSuperID, libobjc, "objc_msgSendSuper")
 		purego.RegisterLibFunc(&poolPush, libobjc, "objc_autoreleasePoolPush")
 		purego.RegisterLibFunc(&poolPop, libobjc, "objc_autoreleasePoolPop")
 
@@ -152,13 +161,71 @@ func withPool(fn func()) {
 	fn()
 }
 
-func Sel(name string) objc.SEL { return objc.RegisterName(name) }
+var sels sync.Map // name -> objc.SEL
+
+// Sel is cached: sel_registerName takes the runtime lock on every call, and this
+// runs for every message the package sends.
+func Sel(name string) objc.SEL {
+	if v, ok := sels.Load(name); ok {
+		return v.(objc.SEL)
+	}
+	s := objc.RegisterName(name)
+	sels.Store(name, s)
+	return s
+}
 
 // Class is the class object, the receiver for a +method.
 func Class(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
 
+// NSString never answers nil: see ValidUTF8. An empty string stands in when the
+// runtime still refuses, because nil is what turns a bad title into a crash.
 func NSString(s string) objc.ID {
-	return sendStr(Class("NSString"), Sel("stringWithUTF8String:"), s)
+	if err := Init(); err != nil {
+		return 0
+	}
+	if str := sendStr(Class("NSString"), Sel("stringWithUTF8String:"), ValidUTF8(s)); str != 0 {
+		return str
+	}
+	return Class("NSString").Send(Sel("string"))
+}
+
+type objcSuper struct {
+	receiver   objc.ID
+	superClass objc.Class
+}
+
+// SendSuper sends cmd(arg) to self starting the lookup at superClass, and returns
+// the raw result register (mask with &1 for a BOOL).
+//
+// purego's objc.SendSuper derives the superclass from object_getClass(self) at
+// call time. Once anything key-value observes the object its isa is a dynamic
+// NSKVONotifying_ subclass, "super" resolves back to the overriding class and
+// the override calls itself until the stack runs out. Naming the class that
+// defines the override is how Objective-C itself compiles super.
+func SendSuper(self objc.ID, superClass objc.Class, cmd objc.SEL, arg objc.ID) uint64 {
+	if err := Init(); err != nil || self == 0 || superClass == 0 {
+		return 0
+	}
+	return sendSuperID(&objcSuper{receiver: self, superClass: superClass}, cmd, arg)
+}
+
+// IsMainThread is +[NSThread isMainThread].
+func IsMainThread() bool {
+	if err := Init(); err != nil {
+		return false
+	}
+	return objc.Send[uint64](Class("NSThread"), Sel("isMainThread"))&1 == 1
+}
+
+// RunOnMain runs fn now when already on the main thread and queues it otherwise.
+// For setup that must happen before the run loop starts (a delegate AppKit has to
+// see at launch): a queued fn only runs once NSApplication drains the queue.
+func RunOnMain(fn func()) {
+	if IsMainThread() {
+		fn()
+		return
+	}
+	DispatchMain(fn)
 }
 
 func GoString(str objc.ID) string {
@@ -210,6 +277,12 @@ func BundleID() string {
 		withPool(func() {
 			b := Class("NSBundle").Send(Sel("mainBundle"))
 			if b == 0 {
+				return
+			}
+			// A bare binary can carry an identifier of its own (an embedded
+			// __info_plist section) without being an app bundle, and the
+			// notification center still raises for it.
+			if !strings.HasSuffix(GoString(b.Send(Sel("bundlePath"))), ".app") {
 				return
 			}
 			bundleID = GoString(b.Send(Sel("bundleIdentifier")))

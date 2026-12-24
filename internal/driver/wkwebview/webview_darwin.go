@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/tradalab/scorix/internal/mac"
 	"github.com/tradalab/scorix/internal/origin"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/webview"
@@ -36,10 +38,29 @@ func newView(r *rt, opts window.Options) (*view, error) {
 	v := &view{external: r.external}
 	v.guard.Trust("")
 
+	// Every delegate class first: one that cannot be defined fails the window
+	// here, before anything native needs releasing.
+	ui, err := uiDelegate()
+	if err != nil {
+		return nil, err
+	}
+	nav, err := navigationDelegate()
+	if err != nil {
+		return nil, err
+	}
+	script, err := newScriptHandler()
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := objc.ID(cls("WKWebViewConfiguration")).Send(sel("alloc")).Send(sel("init"))
+	// WKWebView copies its configuration, so ours goes once the view exists.
+	defer cfg.Send(sel("release"))
 	ucc := cfg.Send(sel("userContentController"))
 
-	ucc.Send(sel("addScriptMessageHandler:name:"), newScriptHandler(), nsString("scorix"))
+	// The controller retains its handler strongly: drop the +1 from new.
+	ucc.Send(sel("addScriptMessageHandler:name:"), script, nsString("scorix"))
+	script.Send(sel("release"))
 
 	if opts.DevTools {
 		prefs := cfg.Send(sel("preferences"))
@@ -55,15 +76,29 @@ func newView(r *rt, opts window.Options) (*view, error) {
 	// In-process custom schemes (scorix:// ...) - must be configured before the
 	// web view is created.
 	r.mu.Lock()
+	schemes := make([]string, 0, len(r.schemes))
 	for scheme := range r.schemes {
-		cfg.Send(sel("setURLSchemeHandler:forURLScheme:"), newSchemeHandler(), nsString(scheme))
+		schemes = append(schemes, scheme)
 	}
 	r.mu.Unlock()
+	for _, scheme := range schemes {
+		h, err := newSchemeHandler()
+		if err != nil {
+			return nil, err
+		}
+		cfg.Send(sel("setURLSchemeHandler:forURLScheme:"), h, nsString(scheme))
+		h.Send(sel("release")) // the configuration keeps it
+	}
 
 	rect := nsRect{Size: nsSize{W: float64(opts.Width), H: float64(opts.Height)}}
 	viewClass := cls("WKWebView")
 	if opts.FileDrop {
-		viewClass = dropWebViewClass()
+		// A window that cannot take drops is still a window: open it without.
+		if c, err := dropWebViewClass(); err != nil {
+			logger.Error("wkwebview: file drop unavailable", "err", err)
+		} else {
+			viewClass = c
+		}
 	}
 	wk := msgSendRectCfg(objc.ID(viewClass).Send(sel("alloc")),
 		sel("initWithFrame:configuration:"), rect, cfg)
@@ -71,8 +106,8 @@ func newView(r *rt, opts window.Options) (*view, error) {
 		return nil, fmt.Errorf("wkwebview: WKWebView init failed")
 	}
 	wk.Send(sel("setAutoresizingMask:"), uint64(2|16)) // NSViewWidthSizable|NSViewHeightSizable
-	wk.Send(sel("setUIDelegate:"), uiDelegate())
-	wk.Send(sel("setNavigationDelegate:"), navigationDelegate())
+	wk.Send(sel("setUIDelegate:"), ui)
+	wk.Send(sel("setNavigationDelegate:"), nav)
 
 	v.wk = wk
 	viewByWK.Store(wk, v)
@@ -82,19 +117,19 @@ func newView(r *rt, opts window.Options) (*view, error) {
 var (
 	uiDelegateOnce sync.Once
 	uiDelegateObj  objc.ID
+	uiDelegateErr  error
 )
 
 // uiDelegate returns the shared WKUIDelegate that auto-grants microphone
 // capture for getUserMedia({audio}) (voice input). WKWebView holds UIDelegate
 // weakly, so the +1 from new is parked in a package var (never released) to
 // keep the object alive.
-func uiDelegate() objc.ID {
+func uiDelegate() (objc.ID, error) {
 	uiDelegateOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, err := mac.DefineClass(
 			"ScorixUIDelegate",
 			cls("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("WKUIDelegate")},
-			nil,
+			[]string{"WKUIDelegate"},
 			[]objc.MethodDef{
 				{
 					Cmd: sel("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"),
@@ -112,25 +147,26 @@ func uiDelegate() objc.ID {
 			},
 		)
 		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register UI delegate: %v", err))
+			uiDelegateErr = fmt.Errorf("wkwebview: UI delegate: %w", err)
+			return
 		}
 		uiDelegateObj = objc.ID(cls("ScorixUIDelegate")).Send(sel("new"))
 	})
-	return uiDelegateObj
+	return uiDelegateObj, uiDelegateErr
 }
 
 var (
 	navigationDelegateOnce sync.Once
 	navigationDelegateObj  objc.ID
+	navigationDelegateErr  error
 )
 
-func navigationDelegate() objc.ID {
+func navigationDelegate() (objc.ID, error) {
 	navigationDelegateOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, err := mac.DefineClass(
 			"ScorixNavigationDelegate",
 			cls("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("WKNavigationDelegate")},
-			nil,
+			[]string{"WKNavigationDelegate"},
 			[]objc.MethodDef{
 				{
 					Cmd: sel("webView:decidePolicyForNavigationAction:decisionHandler:"),
@@ -146,11 +182,12 @@ func navigationDelegate() objc.ID {
 			},
 		)
 		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register navigation delegate: %v", err))
+			navigationDelegateErr = fmt.Errorf("wkwebview: navigation delegate: %w", err)
+			return
 		}
 		navigationDelegateObj = objc.ID(cls("ScorixNavigationDelegate")).Send(sel("new"))
 	})
-	return navigationDelegateObj
+	return navigationDelegateObj, navigationDelegateErr
 }
 
 func (v *view) keepsOut(action objc.ID) bool {
@@ -175,6 +212,7 @@ func addUserScript(ucc objc.ID, js string) {
 		sel("initWithSource:injectionTime:forMainFrameOnly:"),
 		nsString(js), wkInjectAtDocumentStart, false)
 	ucc.Send(sel("addUserScript:"), script)
+	script.Send(sel("release")) // the controller keeps it
 }
 
 func (v *view) Navigate(url string) {
@@ -230,33 +268,24 @@ func (v *view) PostMessage(raw []byte) error {
 	return nil
 }
 
-var scriptHandlerOnce sync.Once
+var (
+	scriptHandlerOnce sync.Once
+	scriptHandlerErr  error
+)
 
-func newScriptHandler() objc.ID {
+// newScriptHandler answers a +1 instance.
+func newScriptHandler() (objc.ID, error) {
 	scriptHandlerOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, scriptHandlerErr = mac.DefineClass(
 			"ScorixScriptHandler",
 			cls("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("WKScriptMessageHandler")},
-			nil,
+			[]string{"WKScriptMessageHandler"},
 			[]objc.MethodDef{
 				{
 					Cmd: sel("userContentController:didReceiveScriptMessage:"),
 					Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, message objc.ID) {
 						defer recoverCB("didReceiveScriptMessage")
-						wk := message.Send(sel("webView"))
-						body := message.Send(sel("body"))
-						raw := nsStringToGo(body)
-						if vv, ok := viewByWK.Load(wk); ok {
-							v := vv.(*view)
-							frame := message.Send(sel("frameInfo"))
-							doc := nsStringToGo(frame.Send(sel("request")).Send(sel("URL")).Send(sel("absoluteString")))
-							if !objc.Send[bool](frame, sel("isMainFrame")) || !v.guard.Allows(doc) {
-								if v.guard.FirstRefusal(doc) {
-									logger.Warn("wkwebview: dropped IPC from a frame outside the origin the app loaded", "origin", origin.Of(doc))
-								}
-								return
-							}
+						if raw, v, ok := acceptScriptMessage(message); ok {
 							v.mu.Lock()
 							fn := v.onMsg
 							v.mu.Unlock()
@@ -268,75 +297,148 @@ func newScriptHandler() objc.ID {
 				},
 			},
 		)
-		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register script handler: %v", err))
-		}
 	})
-	return objc.ID(cls("ScorixScriptHandler")).Send(sel("new"))
+	if scriptHandlerErr != nil {
+		return 0, fmt.Errorf("wkwebview: script handler: %w", scriptHandlerErr)
+	}
+	return objc.ID(cls("ScorixScriptHandler")).Send(sel("new")), nil
 }
 
-var schemeHandlerOnce sync.Once
+// acceptScriptMessage checks who sent a message before reading it. Any frame in
+// the page can post to the handler - a cross-origin iframe included - and with
+// any JS value: the frame is checked first, then the body must be a string,
+// because UTF8String sent to an NSDictionary or NSNumber raises an exception
+// that aborts the process.
+func acceptScriptMessage(message objc.ID) (string, *view, bool) {
+	vv, ok := viewByWK.Load(message.Send(sel("webView")))
+	if !ok {
+		return "", nil, false
+	}
+	v := vv.(*view)
+	frame := message.Send(sel("frameInfo"))
+	doc := nsStringToGo(frame.Send(sel("request")).Send(sel("URL")).Send(sel("absoluteString")))
+	if frame == 0 || !isYes(frame, "isMainFrame") || !v.guard.Allows(doc) {
+		if v.guard.FirstRefusal(doc) {
+			logger.Warn("wkwebview: dropped IPC from a frame outside the origin the app loaded", "origin", origin.Of(doc))
+		}
+		return "", nil, false
+	}
+	body := message.Send(sel("body"))
+	if !mac.IsKind(body, "NSString") {
+		logger.Warn("wkwebview: dropped IPC whose body is not a string")
+		return "", nil, false
+	}
+	return nsStringToGo(body), v, true
+}
 
-func newSchemeHandler() objc.ID {
+var (
+	schemeHandlerOnce sync.Once
+	schemeHandlerErr  error
+
+	// Tasks being served, so a stop from WebKit is seen before an answer is
+	// sent: messaging a stopped task raises.
+	schemeTasks sync.Map // task objc.ID -> *schemeTask
+)
+
+type schemeTask struct{ stopped atomic.Bool }
+
+// newSchemeHandler answers a +1 instance.
+func newSchemeHandler() (objc.ID, error) {
 	schemeHandlerOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, schemeHandlerErr = mac.DefineClass(
 			"ScorixSchemeHandler",
 			cls("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("WKURLSchemeHandler")},
-			nil,
+			[]string{"WKURLSchemeHandler"},
 			[]objc.MethodDef{
 				{
 					Cmd: sel("webView:startURLSchemeTask:"),
 					Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, task objc.ID) {
 						defer recoverCB("startURLSchemeTask")
-						serveSchemeTask(task)
+						startSchemeTask(task)
 					},
 				},
 				{
 					Cmd: sel("webView:stopURLSchemeTask:"),
-					Fn:  func(self objc.ID, _ objc.SEL, _ objc.ID, _ objc.ID) {},
+					Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, task objc.ID) {
+						defer recoverCB("stopURLSchemeTask")
+						if st, ok := schemeTasks.Load(task); ok {
+							st.(*schemeTask).stopped.Store(true)
+						}
+					},
 				},
 			},
 		)
-		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register scheme handler: %v", err))
-		}
 	})
-	return objc.ID(cls("ScorixSchemeHandler")).Send(sel("new"))
+	if schemeHandlerErr != nil {
+		return 0, fmt.Errorf("wkwebview: scheme handler: %w", schemeHandlerErr)
+	}
+	return objc.ID(cls("ScorixSchemeHandler")).Send(sel("new")), nil
 }
 
-func serveSchemeTask(task objc.ID) {
-	activeMu.Lock()
-	r := activeRT
-	activeMu.Unlock()
+// startSchemeTask reads the request on the main thread, serves it on a goroutine
+// and answers back on the main thread. Serving inline froze the whole UI for as
+// long as a handler took - a proxied dev server, a large file.
+func startSchemeTask(task objc.ID) {
+	r := currentRT()
 	if r == nil {
 		return
 	}
-
-	nsReq := task.Send(sel("request"))
-	urlObj := nsReq.Send(sel("URL"))
+	urlObj := task.Send(sel("request")).Send(sel("URL"))
 	rawURL := nsStringToGo(urlObj.Send(sel("absoluteString")))
 	scheme := nsStringToGo(urlObj.Send(sel("scheme")))
-
 	r.mu.Lock()
 	h := r.schemes[scheme]
 	r.mu.Unlock()
 
-	status, mime, body := 404, "text/plain", []byte("not found")
-	if h != nil {
-		resp := h(&webview.Request{Method: "GET", URL: rawURL})
-		if resp != nil {
-			if b, err := io.ReadAll(resp.Body); err == nil {
-				body = b
+	st := &schemeTask{}
+	schemeTasks.Store(task, st)
+	task.Send(sel("retain")) // until the answer is sent
+	urlObj.Send(sel("retain"))
+	go func() {
+		mime, body := serveScheme(h, rawURL)
+		dispatchMain(func() {
+			defer schemeTasks.Delete(task)
+			defer task.Send(sel("release"))
+			defer urlObj.Send(sel("release"))
+			if st.stopped.Load() {
+				return
 			}
-			status = resp.Status
-			if ct := resp.Header.Get("Content-Type"); ct != "" {
-				mime = ct
-			}
+			answerSchemeTask(task, urlObj, mime, body)
+		})
+	}()
+}
+
+func serveScheme(h webview.SchemeHandler, rawURL string) (mime string, body []byte) {
+	mime, body = "text/plain", []byte("not found")
+	if h == nil {
+		return mime, body
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error("wkwebview: scheme handler panicked", "url", rawURL, "panic", r)
+			mime, body = "text/plain", []byte("internal error")
+		}
+	}()
+	resp := h(&webview.Request{Method: "GET", URL: rawURL})
+	if resp == nil {
+		return mime, body
+	}
+	if resp.Body != nil {
+		if b, err := io.ReadAll(resp.Body); err == nil {
+			body = b
+		}
+		if c, ok := resp.Body.(io.Closer); ok {
+			_ = c.Close()
 		}
 	}
-	_ = status // NSURLResponse carries no status; error pages still render their body
+	// NSURLResponse carries no status; error pages still render their body.
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		mime = ct
+	}
+	return mime, body
+}
 
+func answerSchemeTask(task, urlObj objc.ID, mime string, body []byte) {
 	// MIMEType is matched by exact string, so the charset has to travel in
 	// textEncodingName; "text/html; charset=utf-8" misses "text/html" and
 	// WebKit paints the page as source text.
@@ -349,6 +451,7 @@ func serveSchemeTask(task objc.ID) {
 		sel("initWithURL:MIMEType:expectedContentLength:textEncodingName:"),
 		urlObj, nsString(mediaType), int64(len(body)), encoding)
 	task.Send(sel("didReceiveResponse:"), urlResp)
+	urlResp.Send(sel("release")) // the task keeps what it needs
 
 	var ptr unsafe.Pointer
 	if len(body) > 0 {

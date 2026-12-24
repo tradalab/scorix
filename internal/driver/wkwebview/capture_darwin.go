@@ -24,10 +24,19 @@ type snapshotResult struct {
 	err error
 }
 
+// One shared completion block serves every snapshot, so requests are taken one
+// at a time and a completion is matched to the request by order: WebKit answers
+// takeSnapshot calls in the order they were made.
 var (
-	snapshotMu      sync.Mutex
-	snapshotChMu    sync.Mutex
-	snapshotCh      chan snapshotResult
+	snapshotSem = make(chan struct{}, 1) // one snapshot in flight; taken with the caller's ctx
+
+	snapshotChMu sync.Mutex
+	snapshotCh   chan snapshotResult
+	// Completions still owed to requests that gave up waiting. The next ones to
+	// arrive are theirs and are dropped, rather than handed to a later Capture -
+	// possibly of another window.
+	snapshotStale int
+
 	snapshotOnce    sync.Once
 	snapshotBlock   uintptr
 	snapshotInitErr error
@@ -35,27 +44,51 @@ var (
 
 func snapshotHandler() (uintptr, error) {
 	snapshotOnce.Do(func() {
+		// void (^)(NSImage *, NSError *)
 		snapshotBlock, snapshotInitErr = mac.NewBlock(func(_ uintptr, image, nsErr objc.ID) {
+			r := snapshotResult{err: errors.New("wkwebview: snapshot callback failed")}
+			// Deliver whatever happened, a panic included: a lost result leaves
+			// the caller waiting out the whole timeout.
+			defer deliverSnapshot(&r)
 			defer recoverCB("takeSnapshot completion")
-			r := snapshotResult{}
 			switch {
 			case nsErr != 0:
-				r.err = errors.New("wkwebview: snapshot failed: " + nsStringToGo(nsErr.Send(sel("localizedDescription"))))
+				r = snapshotResult{err: errors.New("wkwebview: snapshot failed: " + nsStringToGo(nsErr.Send(sel("localizedDescription"))))}
 			case image == 0:
-				r.err = errors.New("wkwebview: snapshot returned no image")
+				r = snapshotResult{err: errors.New("wkwebview: snapshot returned no image")}
 			default:
-				r.png, r.err = imagePNG(image)
+				png, err := imagePNG(image)
+				r = snapshotResult{png: png, err: err}
 			}
-			snapshotChMu.Lock()
-			ch := snapshotCh
-			snapshotCh = nil
-			snapshotChMu.Unlock()
-			if ch != nil {
-				ch <- r
-			}
-		})
+		}, "v@?@@")
 	})
 	return snapshotBlock, snapshotInitErr
+}
+
+func deliverSnapshot(r *snapshotResult) {
+	snapshotChMu.Lock()
+	if snapshotStale > 0 {
+		snapshotStale--
+		snapshotChMu.Unlock()
+		return
+	}
+	ch := snapshotCh
+	snapshotCh = nil
+	snapshotChMu.Unlock()
+	if ch != nil {
+		ch <- *r
+	}
+}
+
+// giveUp marks the request behind ch as abandoned. A completion still owed to it
+// will arrive later and must be dropped.
+func giveUp(ch chan snapshotResult) {
+	snapshotChMu.Lock()
+	defer snapshotChMu.Unlock()
+	if snapshotCh == ch {
+		snapshotCh = nil
+		snapshotStale++
+	}
 }
 
 func imagePNG(image objc.ID) ([]byte, error) {
@@ -85,28 +118,29 @@ func (v *view) Capture(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshotMu.Lock()
+	select {
+	case snapshotSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	ch := make(chan snapshotResult, 1)
 	snapshotChMu.Lock()
 	snapshotCh = ch
 	snapshotChMu.Unlock()
 	out := make(chan snapshotResult, 1)
 	go func() {
-		defer snapshotMu.Unlock()
+		defer func() { <-snapshotSem }()
 		select {
 		case r := <-ch:
 			out <- r
 		case <-time.After(snapshotGiveUp):
-			snapshotChMu.Lock()
-			if snapshotCh == ch {
-				snapshotCh = nil
-			}
-			snapshotChMu.Unlock()
+			giveUp(ch)
 			out <- snapshotResult{err: errors.New("wkwebview: snapshot never completed")}
 		}
 	}()
 	dispatchMain(func() {
 		if !v.open() {
+			// Nothing was asked of WebKit, so no completion is owed.
 			snapshotChMu.Lock()
 			if snapshotCh == ch {
 				snapshotCh = nil

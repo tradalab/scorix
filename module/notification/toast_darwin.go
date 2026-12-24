@@ -54,14 +54,23 @@ func showToast(_ context.Context, _ appInfo, req NotifyRequest, _ string) error 
 // the delegate set before the app finishes launching or a click that RELAUNCHED
 // the app is not delivered, and requestAuthorization is asynchronous while post
 // does not wait, so the very first Notify would otherwise race the prompt.
+//
+// The delegate goes on right away when this already runs on the main thread,
+// which OnStart does: queued, it would only land after NSApplication finished
+// launching - too late for that relaunching click. The prompt stays queued.
 func prepare() {
 	if err := mac.Init(); err != nil || mac.BundleID() == "" {
 		return
 	}
-	mac.DispatchMain(func() {
+	mac.RunOnMain(func() {
 		defer mac.Recover("prepareNotifications")
 		if center := notificationCenter(); center != 0 {
 			attachDelegate(center)
+		}
+	})
+	mac.DispatchMain(func() {
+		defer mac.Recover("prepareNotifications")
+		if center := notificationCenter(); center != 0 {
 			requestAuth(center)
 		}
 	})
@@ -161,7 +170,7 @@ func requestAuth(center objc.ID) {
 				logger.Warn("[notification] the user has not allowed notifications for this app")
 			}
 			return 0
-		})
+		}, "v@?"+mac.BoolEncoding()+"@")
 		if err != nil {
 			logger.Error("[notification] cannot build the authorization callback", "err", err)
 			return
@@ -178,22 +187,24 @@ var (
 
 func attachDelegate(center objc.ID) {
 	delegateOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, err := mac.DefineClass(
 			"ScorixNotificationDelegate",
 			objc.GetClass("NSObject"),
-			[]*objc.Protocol{objc.GetProtocol("UNUserNotificationCenterDelegate")},
-			nil,
+			[]string{"UNUserNotificationCenterDelegate"},
 			[]objc.MethodDef{
 				{
 					Cmd: mac.Sel("userNotificationCenter:willPresentNotification:withCompletionHandler:"),
 					Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, _ objc.ID, handler objc.ID) {
+						defer mac.InvokeBlockUint(uintptr(handler), presentBanner|presentSound)
 						defer mac.Recover("willPresentNotification")
-						mac.InvokeBlockUint(uintptr(handler), presentBanner|presentSound)
 					},
 				},
 				{
 					Cmd: mac.Sel("userNotificationCenter:didReceiveResponse:withCompletionHandler:"),
 					Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, response objc.ID, handler objc.ID) {
+						// The system treats the delegate as busy until the handler
+						// runs, so it runs even when deliver panics.
+						defer mac.InvokeVoidBlock(uintptr(handler))
 						defer mac.Recover("didReceiveResponse")
 						id := mac.GoString(response.
 							Send(mac.Sel("notification")).
@@ -204,8 +215,6 @@ func attachDelegate(center objc.ID) {
 						if ok && id != "" {
 							deliver(id, action)
 						}
-						// The system treats the delegate as busy until this runs.
-						mac.InvokeVoidBlock(uintptr(handler))
 					},
 				},
 			},

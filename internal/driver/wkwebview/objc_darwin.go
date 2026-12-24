@@ -14,6 +14,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/tradalab/scorix/internal/mac"
 	"github.com/tradalab/scorix/logger"
 )
 
@@ -128,7 +129,13 @@ var (
 	taskMap = map[uintptr]func(){}
 )
 
+// dispatchMain initialises on demand like mac.DispatchMain: a window method can
+// be reached before NewRuntime, and then dispatchAsyncF is still a nil func.
 func dispatchMain(fn func()) {
+	if err := initObjC(); err != nil {
+		logger.Error("wkwebview: cannot reach the main queue, work dropped", "err", err)
+		return
+	}
 	taskMu.Lock()
 	taskSeq++
 	id := taskSeq
@@ -161,25 +168,33 @@ func onMain(fn func()) {
 // queued work may still run, and writing to the caller's variable then is a data
 // race. Buffered, so that late send cannot block the main thread either.
 func onMainVal[T any](fn func() T) T {
+	v, _ := onMainOK(fn)
+	return v
+}
+
+// onMainOK is onMainVal that also says whether fn ran: a getter whose zero is a
+// plausible answer (a 0x0 size, a 0,0 position) must not hand that zero on as if
+// AppKit had said it.
+func onMainOK[T any](fn func() T) (T, bool) {
 	if isYes(objc.ID(cls("NSThread")), "isMainThread") {
-		return fn()
+		return fn(), true
 	}
 	ch := make(chan T, 1)
 	dispatchMain(func() { ch <- fn() })
 	select {
 	case v := <-ch:
-		return v
+		return v, true
 	case <-time.After(mainQueueWait):
 		logger.Warn("wkwebview: main queue did not drain, is NSApplication running?")
 		var zero T
-		return zero
+		return zero, false
 	}
 }
 
 // An Objective-C BOOL is a signed char and leaves the rest of the return
 // register undefined, so it is read as a word and masked.
-func isYes(obj objc.ID, name string) bool {
-	return objc.Send[uint64](obj, sel(name))&1 == 1
+func isYes(obj objc.ID, name string, args ...any) bool {
+	return objc.Send[uint64](obj, sel(name), args...)&1 == 1
 }
 
 // KVC + getValue:size: makes the value cross as a POINTER. objc.Send could return
@@ -224,13 +239,20 @@ func primaryScreenHeight() (float64, bool) {
 	return r.Size.H, ok
 }
 
-func sel(name string) objc.SEL { return objc.RegisterName(name) }
+// sel is mac.Sel: cached, because sel_registerName takes the runtime lock and
+// this runs for every message the driver sends.
+func sel(name string) objc.SEL { return mac.Sel(name) }
 
 func cls(name string) objc.Class { return objc.GetClass(name) }
 
-// nsString builds an autorelease-pool-owned NSString from a Go string.
+// nsString builds an autorelease-pool-owned NSString from a Go string. It never
+// answers nil, for the reason mac.ValidUTF8 gives: a nil title or label raises
+// inside AppKit, and the exception aborts the process.
 func nsString(s string) objc.ID {
-	return msgSendStr(objc.ID(cls("NSString")), sel("stringWithUTF8String:"), s)
+	if str := msgSendStr(objc.ID(cls("NSString")), sel("stringWithUTF8String:"), mac.ValidUTF8(s)); str != 0 {
+		return str
+	}
+	return objc.ID(cls("NSString")).Send(sel("string"))
 }
 
 func goString(p uintptr) string {
@@ -260,9 +282,5 @@ func nsURL(u string) objc.ID {
 // 16 on 64-bit (isa 0, flags 8, reserved 12); call it as invoke(block, arg).
 // Called synchronously inside the delegate, so no Block_copy is needed.
 func invokeCaptureDecision(handler objc.ID, decision int64) {
-	if handler == 0 {
-		return
-	}
-	invoke := *(*uintptr)(unsafe.Pointer(uintptr(handler) + 16))
-	purego.SyscallN(invoke, uintptr(handler), uintptr(decision))
+	mac.CallBlock(uintptr(handler), uintptr(decision))
 }

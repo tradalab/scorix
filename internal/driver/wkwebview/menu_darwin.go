@@ -3,13 +3,14 @@
 package wkwebview
 
 import (
-	"fmt"
 	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/tradalab/scorix/internal/mac"
+	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/window"
 )
 
@@ -54,10 +55,9 @@ func forgetActions(ids []int64) {
 
 func menuTarget() objc.ID {
 	menuTargetOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, err := mac.DefineClass(
 			"ScorixMenuTarget",
 			cls("NSObject"),
-			nil,
 			nil,
 			[]objc.MethodDef{{
 				Cmd: sel("scorixMenuAction:"),
@@ -74,7 +74,9 @@ func menuTarget() objc.ID {
 			}},
 		)
 		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register menu target: %v", err))
+			// Menu items then carry no target and stay disabled; the app runs on.
+			logger.Error("wkwebview: menu actions unavailable", "err", err)
+			return
 		}
 		menuTargetObj = objc.ID(cls("ScorixMenuTarget")).Send(sel("new"))
 	})
@@ -213,25 +215,50 @@ func installMenuBar(app objc.ID, items []window.MenuItem) {
 	forgetActions(old)
 }
 
+// The menu bar a window last installed, so becoming key again does not rebuild
+// an identical one. Main thread only.
+var (
+	barOwner *win
+	barGen   int
+)
+
 func (w *win) SetMenuBar(items []window.MenuItem) {
 	dispatchMain(func() {
+		nw := w.native()
+		if nw == 0 {
+			return
+		}
 		w.mu.Lock()
 		w.menu, w.ownMenu = items, true
+		w.menuGen++
+		gen := w.menuGen
 		w.mu.Unlock()
 		app := objc.ID(cls("NSApplication")).Send(sel("sharedApplication"))
-		if key := app.Send(sel("keyWindow")); key == 0 || key == w.nw {
+		if key := app.Send(sel("keyWindow")); key == 0 || key == nw {
 			installMenuBar(app, items)
+			barOwner, barGen = w, gen
 		}
 	})
 }
 
+// menuBecameKey swaps the bar to this window's menu. Queued, not done inside
+// windowDidBecomeKey:: setMainMenu: releases the old bar, and when the key change
+// came from a menu action (Window > Bring All to Front) that is the menu still
+// dispatching it. Skipped when the bar is already this window's.
 func (w *win) menuBecameKey() {
-	w.mu.Lock()
-	items, own := w.menu, w.ownMenu
-	w.mu.Unlock()
-	if own {
+	dispatchMain(func() {
+		if w.native() == 0 {
+			return
+		}
+		w.mu.Lock()
+		items, own, gen := w.menu, w.ownMenu, w.menuGen
+		w.mu.Unlock()
+		if !own || (barOwner == w && barGen == gen) {
+			return
+		}
 		installMenuBar(objc.ID(cls("NSApplication")).Send(sel("sharedApplication")), items)
-	}
+		barOwner, barGen = w, gen
+	})
 }
 
 func (w *win) EditCommand(cmd window.EditCommand) {
@@ -268,7 +295,11 @@ func (w *win) popupPoint(x, y int) (nsPoint, bool) {
 	if x < 0 || y < 0 {
 		return pointOf(objc.ID(cls("NSEvent")), "mouseLocation")
 	}
-	frame, ok := rectOf(w.nw, "frame")
+	nw := w.native()
+	if nw == 0 {
+		return nsPoint{}, false
+	}
+	frame, ok := rectOf(nw, "frame")
 	if !ok {
 		return nsPoint{}, false
 	}
@@ -281,6 +312,9 @@ func (w *win) popupPoint(x, y int) (nsPoint, bool) {
 }
 
 func pointOf(obj objc.ID, key string) (nsPoint, bool) {
+	if obj == 0 {
+		return nsPoint{}, false
+	}
 	v := obj.Send(sel("valueForKey:"), nsString(key))
 	if v == 0 {
 		return nsPoint{}, false

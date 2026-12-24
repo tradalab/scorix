@@ -12,3 +12,13 @@ func recoverCB(where string) {
 		logger.Error("wkwebview: recovered panic in C callback", "where", where, "panic", r)
 	}
 }
+
+// recoverCBThen is recoverCB for a callback whose zero value is the wrong answer
+// after a panic: then sets the named result instead (a windowShouldClose: that
+// answered NO would leave a window nobody can close).
+func recoverCBThen(where string, then func()) {
+	if r := recover(); r != nil {
+		logger.Error("wkwebview: recovered panic in C callback", "where", where, "panic", r)
+		then()
+	}
+}

@@ -51,7 +51,9 @@ func trayStart(m *SystemTrayModule) error {
 		applyIcon(it, icon)
 		applyTitle(it, title)
 		applyTooltip(it, tooltip)
-		it.Send(mac.Sel("setMenu:"), buildMenu(nodes))
+		menu := buildMenu(nodes)
+		it.Send(mac.Sel("setMenu:"), menu)
+		menu.Send(mac.Sel("release")) // the status item keeps it
 	})
 	return nil
 }
@@ -68,7 +70,12 @@ func trayStop() {
 		}
 		mac.Class("NSStatusBar").Send(mac.Sel("systemStatusBar")).
 			Send(mac.Sel("removeStatusItem:"), it)
+		it.Send(mac.Sel("setMenu:"), objc.ID(0)) // frees the menu and its items
 		it.Send(mac.Sel("release"))
+		// The handlers belonged to that menu; a restart builds a new one.
+		itemMu.Lock()
+		actions = map[int64]func(){}
+		itemMu.Unlock()
 	})
 }
 
@@ -129,10 +136,15 @@ func buildMenu(nodes []node) objc.ID {
 	// so disabling its automatic pass is what makes setEnabled: mean anything.
 	m.Send(mac.Sel("setAutoenablesItems:"), false)
 	for _, n := range nodes {
-		m.Send(mac.Sel("addItem:"), buildItem(n))
+		item := buildItem(n)
+		m.Send(mac.Sel("addItem:"), item)
+		if !n.separator {
+			item.Send(mac.Sel("release")) // alloc'd by buildItem; the menu keeps it
+		}
 	}
-	// Built once and kept for the process: no balancing release, because an
-	// over-release on a path that has never run is the worse bet.
+	// +1 for the caller: setMenu: and setSubmenu: retain, and the caller
+	// releases. trayStop's setMenu:nil then frees the whole tree; before, every
+	// stop and start leaked one.
 	return m
 }
 
@@ -150,7 +162,9 @@ func buildItem(n node) objc.ID {
 		item.Send(mac.Sel("setState:"), controlStateOn)
 	}
 	if len(n.children) > 0 {
-		item.Send(mac.Sel("setSubmenu:"), buildMenu(n.children))
+		sub := buildMenu(n.children)
+		item.Send(mac.Sel("setSubmenu:"), sub)
+		sub.Send(mac.Sel("release"))
 		item.Send(mac.Sel("setEnabled:"), !n.disabled)
 		return item
 	}
@@ -182,10 +196,9 @@ var (
 // the moment anything released it.
 func trayTarget() objc.ID {
 	targetOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, err := mac.DefineClass(
 			"ScorixTrayTarget",
 			objc.GetClass("NSObject"),
-			nil,
 			nil,
 			[]objc.MethodDef{{
 				Cmd: mac.Sel("scorixTrayAction:"),

@@ -9,6 +9,8 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/tradalab/scorix/internal/mac"
+
 	"github.com/tradalab/scorix/window"
 )
 
@@ -19,15 +21,21 @@ const (
 
 var (
 	dropViewOnce sync.Once
+	dropViewErr  error
 	dropWins     sync.Map
 )
 
-func dropWebViewClass() objc.Class {
+// superDrag forwards to WKWebView's own implementation. Named explicitly, not
+// derived from the object: see mac.SendSuper for the KVO recursion that causes.
+func superDrag(self objc.ID, cmd objc.SEL, info objc.ID) uint64 {
+	return mac.SendSuper(self, cls("WKWebView"), cmd, info)
+}
+
+func dropWebViewClass() (objc.Class, error) {
 	dropViewOnce.Do(func() {
-		_, err := objc.RegisterClass(
+		_, dropViewErr = mac.DefineClass(
 			"ScorixDropWebView",
 			cls("WKWebView"),
-			nil,
 			nil,
 			[]objc.MethodDef{
 				{
@@ -37,7 +45,7 @@ func dropWebViewClass() objc.Class {
 						if isExternalFileDrag(info) {
 							return nsDragOperationCopy
 						}
-						return objc.SendSuper[uint64](self, cmd, info)
+						return superDrag(self, cmd, info)
 					},
 				},
 				{
@@ -47,7 +55,7 @@ func dropWebViewClass() objc.Class {
 						if isExternalFileDrag(info) {
 							return nsDragOperationCopy
 						}
-						return objc.SendSuper[uint64](self, cmd, info)
+						return superDrag(self, cmd, info)
 					},
 				},
 				{
@@ -55,7 +63,7 @@ func dropWebViewClass() objc.Class {
 					Fn: func(self objc.ID, cmd objc.SEL, info objc.ID) bool {
 						defer recoverCB("performDragOperation:")
 						if !isExternalFileDrag(info) {
-							return objc.SendSuper[bool](self, cmd, info)
+							return superDrag(self, cmd, info)&1 == 1
 						}
 						files := droppedPaths(info)
 						if v, ok := dropWins.Load(self); ok && len(files) > 0 {
@@ -67,11 +75,11 @@ func dropWebViewClass() objc.Class {
 				},
 			},
 		)
-		if err != nil {
-			panic(fmt.Sprintf("wkwebview: register drop web view: %v", err))
-		}
 	})
-	return cls("ScorixDropWebView")
+	if dropViewErr != nil {
+		return 0, fmt.Errorf("wkwebview: drop web view: %w", dropViewErr)
+	}
+	return cls("ScorixDropWebView"), nil
 }
 
 func fileURLReadingOptions() (classes, options objc.ID) {
