@@ -63,7 +63,7 @@ func menuTarget() objc.ID {
 				Cmd: sel("scorixMenuAction:"),
 				Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) {
 					defer recoverCB("scorixMenuAction:")
-					tag := objc.Send[int64](sender, sel("tag"))
+					tag := mac.Send[int64](sender, sel("tag"))
 					menuMu.Lock()
 					fn := menuActions[tag]
 					menuMu.Unlock()
@@ -285,7 +285,7 @@ func (w *win) PopupMenu(items []window.MenuItem, x, y int) {
 		b := &menuBuild{}
 		m := newMenu("")
 		b.fill(m, items)
-		objc.Send[uint64](m, sel("popUpMenuPositioningItem:atLocation:inView:"), objc.ID(0), at, objc.ID(0))
+		mac.Send[uint64](m, sel("popUpMenuPositioningItem:atLocation:inView:"), objc.ID(0), at, objc.ID(0))
 		m.Send(sel("release"))
 		time.AfterFunc(popupActionGrace, func() { dispatchMain(func() { forgetActions(b.ids) }) })
 	})

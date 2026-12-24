@@ -137,3 +137,23 @@ func TestCallBlockIgnoresNull(t *testing.T) {
 	CallBlock(0)
 	CallBlock(0, 1, 2)
 }
+
+func TestCachedSendMatchesObjcSend(t *testing.T) {
+	if err := Init(); err != nil {
+		t.Skip(err)
+	}
+	arr := Class("NSMutableArray").Send(Sel("array"))
+	arr.Send(Sel("addObject:"), NSString("a"))
+	arr.Send(Sel("addObject:"), NSString("b"))
+	for i := 0; i < 3; i++ { // the second call takes the cached binding
+		if got := Send[uint64](arr, Sel("count")); got != 2 {
+			t.Fatalf("count = %d", got)
+		}
+	}
+	if GoString(Send[objc.ID](arr, Sel("objectAtIndex:"), uint64(1))) != "b" {
+		t.Fatal("objectAtIndex:")
+	}
+	if Send[uint64](arr, Sel("containsObject:"), NSString("a"))&1 != 1 {
+		t.Fatal("containsObject:")
+	}
+}

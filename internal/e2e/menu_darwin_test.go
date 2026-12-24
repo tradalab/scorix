@@ -54,10 +54,10 @@ func appWindow() objc.ID {
 		return w
 	}
 	ws := app.Send(mac.Sel("windows"))
-	if ws == 0 || objc.Send[uint64](ws, mac.Sel("count")) == 0 {
+	if ws == 0 || mac.Send[uint64](ws, mac.Sel("count")) == 0 {
 		return 0
 	}
-	return objc.Send[objc.ID](ws, mac.Sel("objectAtIndex:"), uint64(0))
+	return mac.Send[objc.ID](ws, mac.Sel("objectAtIndex:"), uint64(0))
 }
 
 func pressKey(t *testing.T, chars string, code uint16, mods uint64) {
@@ -80,7 +80,7 @@ func pressKey(t *testing.T, chars string, code uint16, mods uint64) {
 		}
 		w.Send(mac.Sel("makeKeyAndOrderFront:"), objc.ID(0))
 		w.Send(mac.Sel("makeFirstResponder:"), w.Send(mac.Sel("contentView")))
-		num := objc.Send[int64](w, mac.Sel("windowNumber"))
+		num := mac.Send[int64](w, mac.Sel("windowNumber"))
 		ev := keyEvent(mac.Class("NSEvent"),
 			mac.Sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
 			nsEventTypeKeyDown, point{}, mods, 0, num, 0, mac.NSString(chars), mac.NSString(chars), false, code)
@@ -110,10 +110,10 @@ func menuTitles(t *testing.T) []string {
 		if m == 0 {
 			return nil
 		}
-		n := objc.Send[int64](m, mac.Sel("numberOfItems"))
+		n := mac.Send[int64](m, mac.Sel("numberOfItems"))
 		out := make([]string, 0, n)
 		for i := int64(0); i < n; i++ {
-			it := objc.Send[objc.ID](m, mac.Sel("itemAtIndex:"), i)
+			it := mac.Send[objc.ID](m, mac.Sel("itemAtIndex:"), i)
 			out = append(out, mac.GoString(it.Send(mac.Sel("title"))))
 		}
 		return out
@@ -127,10 +127,10 @@ func hasKeyEquivalent(t *testing.T, key, action string) bool {
 		if item == 0 {
 			return false
 		}
-		n := objc.Send[int64](item, mac.Sel("numberOfItems"))
+		n := mac.Send[int64](item, mac.Sel("numberOfItems"))
 		for i := int64(0); i < n; i++ {
-			it := objc.Send[objc.ID](item, mac.Sel("itemAtIndex:"), i)
-			if mac.GoString(it.Send(mac.Sel("keyEquivalent"))) == key && objc.Send[objc.SEL](it, mac.Sel("action")) == mac.Sel(action) {
+			it := mac.Send[objc.ID](item, mac.Sel("itemAtIndex:"), i)
+			if mac.GoString(it.Send(mac.Sel("keyEquivalent"))) == key && mac.Send[objc.SEL](it, mac.Sel("action")) == mac.Sel(action) {
 				return true
 			}
 		}

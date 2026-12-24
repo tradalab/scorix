@@ -204,7 +204,7 @@ func trayTarget() objc.ID {
 				Cmd: mac.Sel("scorixTrayAction:"),
 				Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) {
 					defer mac.Recover("scorixTrayAction")
-					tag := objc.Send[int64](sender, mac.Sel("tag"))
+					tag := mac.Send[int64](sender, mac.Sel("tag"))
 					itemMu.Lock()
 					fn := actions[tag]
 					itemMu.Unlock()

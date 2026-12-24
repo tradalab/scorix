@@ -8,7 +8,6 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
-	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -191,7 +190,7 @@ func navigationDelegate() (objc.ID, error) {
 }
 
 func (v *view) keepsOut(action objc.ID) bool {
-	if frame := action.Send(sel("targetFrame")); frame != 0 && !objc.Send[bool](frame, sel("isMainFrame")) {
+	if frame := action.Send(sel("targetFrame")); frame != 0 && !mac.Send[bool](frame, sel("isMainFrame")) {
 		return false
 	}
 	target := nsStringToGo(action.Send(sel("request")).Send(sel("URL")).Send(sel("absoluteString")))
@@ -201,7 +200,7 @@ func (v *view) keepsOut(action objc.ID) bool {
 	if v.guard.FirstRefusal(target) {
 		logger.Warn("wkwebview: kept a navigation out of the window, it leaves the origin the app loaded", "origin", origin.Of(target))
 	}
-	if v.external != nil && objc.Send[int64](action, sel("navigationType")) == wkNavigationTypeLinkActivated {
+	if v.external != nil && mac.Send[int64](action, sel("navigationType")) == wkNavigationTypeLinkActivated {
 		go v.external(target)
 	}
 	return true
@@ -453,13 +452,6 @@ func answerSchemeTask(task, urlObj objc.ID, mime string, body []byte) {
 	task.Send(sel("didReceiveResponse:"), urlResp)
 	urlResp.Send(sel("release")) // the task keeps what it needs
 
-	var ptr unsafe.Pointer
-	if len(body) > 0 {
-		ptr = unsafe.Pointer(&body[0])
-	}
-	// dataWithBytes:length: copies synchronously (unlike dataWithBytesNoCopy:) and
-	// purego keeps ptr alive for the call, so passing Go memory is safe.
-	data := msgSendBytesLen(objc.ID(cls("NSData")), sel("dataWithBytes:length:"), ptr, uint64(len(body)))
-	task.Send(sel("didReceiveData:"), data)
+	task.Send(sel("didReceiveData:"), nsData(body))
 	task.Send(sel("didFinish"))
 }

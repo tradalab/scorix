@@ -14,7 +14,9 @@ import (
 // answers NULL for a protocol the runtime has not loaded, and objc.SendSuper
 // recurses forever on a KVO-swizzled object. internal/mac wraps each of them
 // (DefineClass, Protocols, SendSuper); nothing else may call them directly.
-var rawObjC = regexp.MustCompile(`\bobjc\.(RegisterClass|GetProtocol|SendSuper)\b`)
+// objc.Send[T] is here for cost, not safety: it builds a trampoline per call,
+// and mac.Send caches one per result type.
+var rawObjC = regexp.MustCompile(`\bobjc\.(?:RegisterClass\b|GetProtocol\b|SendSuper\b|Send\[)`)
 
 func TestRawObjectiveCRuntimeCallsStayInInternalMac(t *testing.T) {
 	repo, err := filepath.Abs("../..")
@@ -44,7 +46,7 @@ func TestRawObjectiveCRuntimeCallsStayInInternalMac(t *testing.T) {
 		}
 		for i, line := range strings.Split(string(src), "\n") {
 			if rawObjC.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
-				t.Errorf("%s:%d: %s - use internal/mac (DefineClass, Protocols, SendSuper)", rel, i+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d: %s - use internal/mac (DefineClass, Protocols, SendSuper, Send)", rel, i+1, strings.TrimSpace(line))
 			}
 		}
 		return nil

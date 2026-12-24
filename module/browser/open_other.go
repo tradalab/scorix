@@ -8,9 +8,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 func openURL(_ context.Context, url string) error {
+	// Callers validate the scheme already; this keeps a value that slipped past
+	// from reaching open or xdg-open as a flag.
+	if strings.HasPrefix(url, "-") {
+		return fmt.Errorf("refusing to open %q: looks like a flag", url)
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return start(exec.Command("open", url))
@@ -21,6 +27,10 @@ func openURL(_ context.Context, url string) error {
 }
 
 func reveal(path string) error {
+	path, err := absPath(path)
+	if err != nil {
+		return err
+	}
 	if runtime.GOOS == "darwin" {
 		return start(exec.Command("open", "-R", path)) // reveal in Finder, selected
 	}
@@ -28,10 +38,23 @@ func reveal(path string) error {
 }
 
 func openPath(path string) error {
+	path, err := absPath(path)
+	if err != nil {
+		return err
+	}
 	if runtime.GOOS == "darwin" {
 		return start(exec.Command("open", path))
 	}
 	return start(exec.Command("xdg-open", path))
+}
+
+// absPath makes a path absolute, so it can never begin with '-' and be read by
+// open or xdg-open as a flag.
+func absPath(path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("empty path")
+	}
+	return filepath.Abs(path)
 }
 
 // start launches a helper and reaps it in the background: open and xdg-open exit

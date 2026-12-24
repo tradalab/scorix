@@ -94,7 +94,7 @@ func isExternalFileDrag(info objc.ID) bool {
 		return false
 	}
 	classes, options := fileURLReadingOptions()
-	return objc.Send[bool](info.Send(sel("draggingPasteboard")), sel("canReadObjectForClasses:options:"), classes, options)
+	return mac.Send[bool](info.Send(sel("draggingPasteboard")), sel("canReadObjectForClasses:options:"), classes, options)
 }
 
 func droppedPaths(info objc.ID) []string {
@@ -103,7 +103,7 @@ func droppedPaths(info objc.ID) []string {
 	if urls == 0 {
 		return nil
 	}
-	n := objc.Send[uint64](urls, sel("count"))
+	n := mac.Send[uint64](urls, sel("count"))
 	paths := make([]string, 0, n)
 	for i := uint64(0); i < n; i++ {
 		if p := nsStringToGo(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))); p != "" {

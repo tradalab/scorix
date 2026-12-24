@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -174,7 +173,7 @@ func loadImage(path string) objc.ID {
 	if frame, ok := ico.LargestPNG(data); ok {
 		data = frame
 	}
-	nsData := msgSendBytesLen(objc.ID(cls("NSData")), sel("dataWithBytes:length:"), unsafe.Pointer(&data[0]), uint64(len(data)))
+	nsData := nsData(data)
 	img := objc.ID(cls("NSImage")).Send(sel("alloc")).Send(sel("initWithData:"), nsData)
 	if img == 0 {
 		return 0
@@ -482,7 +481,7 @@ func (w *win) SetFullscreen(on bool) {
 const nsWindowStyleFullScreen uint64 = 1 << 14
 
 func fullscreen(nw objc.ID) bool {
-	return objc.Send[uint64](nw, sel("styleMask"))&nsWindowStyleFullScreen != 0
+	return mac.Send[uint64](nw, sel("styleMask"))&nsWindowStyleFullScreen != 0
 }
 
 func (w *win) IsFullscreen() bool {
@@ -499,7 +498,7 @@ func (w *win) SetAlwaysOnTop(on bool) {
 }
 
 func (w *win) IsAlwaysOnTop() bool {
-	v, _ := winVal(w, func(nw objc.ID) bool { return objc.Send[int64](nw, sel("level")) > 0 })
+	v, _ := winVal(w, func(nw objc.ID) bool { return mac.Send[int64](nw, sel("level")) > 0 })
 	return v
 }
 

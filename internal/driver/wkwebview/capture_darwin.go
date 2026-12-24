@@ -105,8 +105,8 @@ func imagePNG(image objc.ID) ([]byte, error) {
 	if data == 0 {
 		return nil, errors.New("wkwebview: PNG encoding failed")
 	}
-	n := objc.Send[uint64](data, sel("length"))
-	p := objc.Send[uintptr](data, sel("bytes"))
+	n := mac.Send[uint64](data, sel("length"))
+	p := mac.Send[uintptr](data, sel("bytes"))
 	if n == 0 || p == 0 {
 		return nil, errors.New("wkwebview: PNG encoding came back empty")
 	}

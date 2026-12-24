@@ -4,6 +4,7 @@ package wkwebview
 
 import (
 	"github.com/ebitengine/purego/objc"
+	"github.com/tradalab/scorix/internal/mac"
 	"github.com/tradalab/scorix/window"
 )
 
@@ -26,17 +27,17 @@ func enumerateScreens() []window.Screen {
 	if list == 0 {
 		return nil
 	}
-	n := objc.Send[uint64](list, sel("count"))
+	n := mac.Send[uint64](list, sel("count"))
 	if n == 0 {
 		return nil
 	}
-	primary, ok := rectOf(objc.Send[objc.ID](list, sel("objectAtIndex:"), uint64(0)), "frame")
+	primary, ok := rectOf(mac.Send[objc.ID](list, sel("objectAtIndex:"), uint64(0)), "frame")
 	if !ok {
 		return nil
 	}
 	out := make([]window.Screen, 0, n)
 	for i := uint64(0); i < n; i++ {
-		s := objc.Send[objc.ID](list, sel("objectAtIndex:"), i)
+		s := mac.Send[objc.ID](list, sel("objectAtIndex:"), i)
 		f, ok := rectOf(s, "frame")
 		if !ok {
 			continue
@@ -56,7 +57,7 @@ func enumerateScreens() []window.Screen {
 // A Retina display reports 2.0. Anything unreadable is reported as 1.0 rather
 // than 0, which would make every caller divide by zero.
 func scaleOf(s objc.ID) float64 {
-	if v := objc.Send[float64](s, sel("backingScaleFactor")); v > 0 {
+	if v := mac.Send[float64](s, sel("backingScaleFactor")); v > 0 {
 		return v
 	}
 	return 1

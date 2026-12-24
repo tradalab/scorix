@@ -4,10 +4,11 @@
 // (status bar, notifications) through purego, with no CGO.
 //
 // It is also the one place classes are defined (DefineClass), protocols looked up
-// (Protocols), blocks built and invoked (NewBlock, CallBlock) and super sends made
-// (SendSuper): internal/driver/wkwebview keeps its own typed msgSend bindings and
-// main-queue plumbing, and takes those from here. A test keeps the raw purego
-// calls for them out of every other package.
+// (Protocols), blocks built and invoked (NewBlock, CallBlock), super sends made
+// (SendSuper), typed results read (Send) and work queued on the main thread
+// (DispatchMain). internal/driver/wkwebview adds only WebKit and its own
+// struct-argument msgSend shapes on top. A test in internal/layers keeps the raw
+// purego calls for all of these out of every other package.
 package mac
 
 import (
@@ -214,7 +215,7 @@ func IsMainThread() bool {
 	if err := Init(); err != nil {
 		return false
 	}
-	return objc.Send[uint64](Class("NSThread"), Sel("isMainThread"))&1 == 1
+	return Send[uint64](Class("NSThread"), Sel("isMainThread"))&1 == 1
 }
 
 // RunOnMain runs fn now when already on the main thread and queues it otherwise.
@@ -232,7 +233,7 @@ func GoString(str objc.ID) string {
 	if str == 0 {
 		return ""
 	}
-	p := objc.Send[uintptr](str, Sel("UTF8String"))
+	p := Send[uintptr](str, Sel("UTF8String"))
 	if p == 0 {
 		return ""
 	}

@@ -73,7 +73,7 @@ func IsKind(obj objc.ID, className string) bool {
 	if c == 0 {
 		return false
 	}
-	return objc.Send[uint64](obj, Sel("isKindOfClass:"), c)&1 == 1
+	return Send[uint64](obj, Sel("isKindOfClass:"), c)&1 == 1
 }
 
 // Responds reports whether obj answers sel: the check before calling an API a
@@ -82,7 +82,7 @@ func Responds(obj objc.ID, name string) bool {
 	if obj == 0 {
 		return false
 	}
-	return objc.Send[uint64](obj, Sel("respondsToSelector:"), Sel(name))&1 == 1
+	return Send[uint64](obj, Sel("respondsToSelector:"), Sel(name))&1 == 1
 }
 
 // ValidUTF8 is what NSString receives: stringWithUTF8String: answers nil for
