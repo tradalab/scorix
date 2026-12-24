@@ -9,11 +9,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No Sonoma leg: GitHub no longer serves macos-14 ("configuration not
-        # supported"). internal/mac's missing-protocol test reproduces the Sonoma
-        # crash with a protocol no macOS has, so it runs on any version.
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        # macOS runs on our own self-hosted Mac: GitHub's hosted macOS
+        # runners queue for a long time. internal/mac's missing-protocol test
+        # reproduces the Sonoma crash with a protocol no macOS has, so it runs on
+        # whatever version that Mac has.
+        # A fork's pull request never reaches the self-hosted Mac: the repository
+        # is public, and that runner would execute a stranger's code on our machine.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos"]') }}
+    runs-on: ${{ matrix.os == 'macos' && fromJSON('["self-hosted","macOS"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -155,7 +158,9 @@ jobs:
           CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=$CC go build ./internal/driver/androidwebview ./native ./app
 
   ios:
-    runs-on: macos-latest
+    # Self-hosted, so never for a fork's pull request (see the test job).
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) }}
+    runs-on: [self-hosted, macOS]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -192,10 +197,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        # No fork pull request on the self-hosted Mac (see the test job).
+        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork && '["windows-latest","ubuntu-latest"]' || '["windows-latest","ubuntu-latest","macos"]') }}
+    runs-on: ${{ matrix.os == 'macos' && fromJSON('["self-hosted","macOS"]') || matrix.os }}
     # A probe, not a gate, until this job has a green run on record.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
+    continue-on-error: ${{ matrix.os == 'macos' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
