@@ -9,9 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 pins Sonoma: protocols missing there (a NULL from objc_getProtocol)
-        # crashed every window on key, and only internal/mac's tests catch that.
-        os: [windows-latest, ubuntu-latest, macos-latest, macos-14]
+        # No Sonoma leg: GitHub no longer serves macos-14 ("configuration not
+        # supported"). internal/mac's missing-protocol test reproduces the Sonoma
+        # crash with a protocol no macOS has, so it runs on any version.
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -191,7 +192,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest, macos-14]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     # A probe, not a gate, until this job has a green run on record.
     continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
