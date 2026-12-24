@@ -36,6 +36,11 @@ var (
 	// arrive are theirs and are dropped, rather than handed to a later Capture -
 	// possibly of another window.
 	snapshotStale int
+	// snapshotSent: takeSnapshot was actually sent for the current snapshotCh, so
+	// giving up on it leaves a completion owed. Without it, a request abandoned
+	// before its main-queue work ran counted a completion that never came, and
+	// every later Capture lost its result to that count.
+	snapshotSent bool
 
 	snapshotOnce    sync.Once
 	snapshotBlock   uintptr
@@ -87,7 +92,9 @@ func giveUp(ch chan snapshotResult) {
 	defer snapshotChMu.Unlock()
 	if snapshotCh == ch {
 		snapshotCh = nil
-		snapshotStale++
+		if snapshotSent {
+			snapshotStale++
+		}
 	}
 }
 
@@ -126,6 +133,7 @@ func (v *view) Capture(ctx context.Context) ([]byte, error) {
 	ch := make(chan snapshotResult, 1)
 	snapshotChMu.Lock()
 	snapshotCh = ch
+	snapshotSent = false
 	snapshotChMu.Unlock()
 	out := make(chan snapshotResult, 1)
 	go func() {
@@ -139,16 +147,22 @@ func (v *view) Capture(ctx context.Context) ([]byte, error) {
 		}
 	}()
 	dispatchMain(func() {
+		snapshotChMu.Lock()
+		if snapshotCh != ch {
+			// Given up before this ran: asking WebKit now would only produce a
+			// completion nobody waits for.
+			snapshotChMu.Unlock()
+			return
+		}
 		if !v.open() {
 			// Nothing was asked of WebKit, so no completion is owed.
-			snapshotChMu.Lock()
-			if snapshotCh == ch {
-				snapshotCh = nil
-			}
+			snapshotCh = nil
 			snapshotChMu.Unlock()
 			ch <- snapshotResult{err: errors.New("wkwebview: the window is closed")}
 			return
 		}
+		snapshotSent = true
+		snapshotChMu.Unlock()
 		v.wk.Send(sel("takeSnapshotWithConfiguration:completionHandler:"), objc.ID(0), objc.ID(block))
 	})
 	select {
@@ -159,7 +173,4 @@ func (v *view) Capture(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (v *view) open() bool {
-	_, ok := viewByWK.Load(v.wk)
-	return ok
-}
+func (v *view) open() bool { return v.wk != 0 && !v.gone.Load() }

@@ -88,9 +88,11 @@ func TestSendSuperStartsAtTheNamedClass(t *testing.T) {
 	c, err := DefineClass("ScorixTestSuper", objc.GetClass("NSObject"), nil, []objc.MethodDef{{
 		Cmd: Sel("isEqual:"),
 		Fn: func(self objc.ID, cmd objc.SEL, other objc.ID) bool {
+			// No t.Fatal here: Goexit with Objective-C frames on the stack crashes
+			// the process instead of failing the test. The count is checked after.
 			calls++
 			if calls > 3 {
-				t.Fatal("recursed: super resolved back to the override")
+				return false
 			}
 			return SendSuper(self, objc.GetClass("NSObject"), cmd, other)&1 == 1
 		},

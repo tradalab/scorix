@@ -61,6 +61,9 @@ func (m *manager) New(opts window.Options) (window.Window, error) {
 		return nil, err
 	}
 	nw.Send(sel("setContentView:"), v.wk)
+	// The window's view tree retains it now; keeping our +1 too kept every closed
+	// window's web view - its content process, timers and audio - alive forever.
+	v.wk.Send(sel("release"))
 
 	m.mu.Lock()
 	id := opts.ID
@@ -84,6 +87,7 @@ func (m *manager) New(opts window.Options) (window.Window, error) {
 		// would never quit after it: refuse it rather than half-open it.
 		m.remove(id)
 		viewByWK.Delete(v.wk)
+		v.gone.Store(true)
 		nw.Send(sel("release"))
 		return nil, err
 	}
@@ -597,27 +601,33 @@ func registerWinDelegate(w *win) error {
 							return
 						}
 						w := v.(*win)
+						// PreventDefault was already offered by windowShouldClose: (which
+						// sets closeFired when the close proceeds). Programmatic -close
+						// skips windowShouldClose:, so fire EventClose here if it didn't -
+						// before the window is marked closed, because handlers read its
+						// state, size and position to save them, and a closed window
+						// answers those from a cache or not at all.
+						w.mu.Lock()
+						fired := w.closeFired
+						w.mu.Unlock()
+						if !fired {
+							w.fire(window.EventClose)
+						}
 						winByDelegate.Delete(self)
 						w.forgetFileDrops()
 						viewByWK.Delete(w.view.wk) // drop the Go-side view pin
+						w.view.gone.Store(true)
+						w.view.wk.Send(sel("stopLoading"))
 						w.mu.Lock()
 						w.closed = true
-						fired := w.closeFired
 						w.mu.Unlock()
 						// The delegate is unassigned before it goes: AppKit holds it
 						// weakly and would message it after release.
 						w.nw.Send(sel("setDelegate:"), objc.ID(0))
 						self.Send(sel("autorelease"))
 						w.nw.Send(sel("autorelease")) // we owned it (setReleasedWhenClosed:false)
-						// PreventDefault was already offered by windowShouldClose: (which
-						// sets closeFired when the close proceeds). Programmatic -close
-						// skips windowShouldClose:, so fire EventClose here if it didn't.
-						if !fired {
-							w.fire(window.EventClose)
-						}
 						if w.rt.manager.remove(w.id) == 0 {
-							// Off AppKit's call: BeforeQuit handlers are app code.
-							go w.rt.Quit()
+							w.rt.Quit()
 						}
 					},
 				},

@@ -221,9 +221,12 @@ func IsMainThread() bool {
 // RunOnMain runs fn now when already on the main thread and queues it otherwise.
 // For setup that must happen before the run loop starts (a delegate AppKit has to
 // see at launch): a queued fn only runs once NSApplication drains the queue.
+//
+// Run directly, fn gets a pool of its own: before [NSApp run] the main thread has
+// none, and anything fn autoreleases would leak with a runtime warning.
 func RunOnMain(fn func()) {
 	if IsMainThread() {
-		fn()
+		withPool(fn)
 		return
 	}
 	DispatchMain(fn)

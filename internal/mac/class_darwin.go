@@ -40,11 +40,19 @@ func missingProtocol(name string) {
 	}
 }
 
+var defineMu sync.Mutex
+
 // DefineClass registers an Objective-C class once per process and returns it.
 // It is the only way scorix registers a class: it drops protocols the runtime
 // lacks (see Protocols) and returns an error instead of a zero class, so a
 // failure reaches the caller rather than surfacing later as a message to nil.
+//
+// It is serialised: objc_allocateClassPair answers nil to the loser of a race on
+// one name, and purego never disposes a pair whose registration failed, so an
+// unserialised second caller would get an error for a class that exists.
 func DefineClass(name string, super objc.Class, protocols []string, methods []objc.MethodDef) (objc.Class, error) {
+	defineMu.Lock()
+	defer defineMu.Unlock()
 	if c := objc.GetClass(name); c != 0 {
 		return c, nil // registered earlier in this process
 	}

@@ -175,7 +175,7 @@ func newAppDelegate() (objc.ID, error) {
 					Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 						defer recoverCB("applicationDidFinishLaunching")
 						if rt := currentRT(); rt != nil {
-							dispatchMain(func() { rt.fire(window.RuntimeReady) })
+							rt.fire(window.RuntimeReady)
 						}
 					},
 				},

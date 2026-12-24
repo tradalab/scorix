@@ -18,6 +18,39 @@ import (
 // and mac.Send caches one per result type.
 var rawObjC = regexp.MustCompile(`\bobjc\.(?:RegisterClass\b|GetProtocol\b|SendSuper\b|Send\[)`)
 
+// The method form, objc.ID.SendSuper, has the same KVO recursion and is written
+// on any value (self.SendSuper(cmd)); only mac.SendSuper is allowed.
+var methodSendSuper = regexp.MustCompile(`(\w*)\.SendSuper\b`)
+
+func rawCall(line string) bool {
+	if rawObjC.MatchString(line) {
+		return true
+	}
+	for _, m := range methodSendSuper.FindAllStringSubmatch(line, -1) {
+		if m[1] != "mac" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRawCallPatterns(t *testing.T) {
+	for line, want := range map[string]bool{
+		`objc.RegisterClass("X", sup, nil, nil, nil)`:   true,
+		`p := objc.GetProtocol("NSWindowDelegate")`:     true,
+		`objc.Send[uint64](obj, sel)`:                   true,
+		`self.SendSuper(cmd, arg)`:                      true,
+		`objc.ID(x).SendSuper(cmd)`:                     true,
+		`mac.SendSuper(self, cls("WKWebView"), cmd, a)`: false,
+		`mac.Send[uint64](obj, sel)`:                    false,
+		`obj.Send(sel("count"))`:                        false,
+	} {
+		if got := rawCall(line); got != want {
+			t.Errorf("rawCall(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
 func TestRawObjectiveCRuntimeCallsStayInInternalMac(t *testing.T) {
 	repo, err := filepath.Abs("../..")
 	if err != nil {
@@ -45,7 +78,7 @@ func TestRawObjectiveCRuntimeCallsStayInInternalMac(t *testing.T) {
 			return err
 		}
 		for i, line := range strings.Split(string(src), "\n") {
-			if rawObjC.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+			if rawCall(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
 				t.Errorf("%s:%d: %s - use internal/mac (DefineClass, Protocols, SendSuper, Send)", rel, i+1, strings.TrimSpace(line))
 			}
 		}

@@ -22,7 +22,11 @@ import (
 // message handler (window.webkit.messageHandlers.scorix.postMessage); Go -> JS
 // is evaluateJavaScript calling the bridge's global __scorix_receive.
 type view struct {
-	wk objc.ID // WKWebView
+	wk objc.ID // WKWebView, owned by its window's content view
+	// gone is set as the window closes. Once the window is freed v.wk is a
+	// dangling pointer, and the address may already belong to a newer web view,
+	// so nothing may message it after this.
+	gone atomic.Bool
 
 	mu    sync.Mutex
 	onMsg func(raw []byte)
@@ -217,6 +221,9 @@ func addUserScript(ucc objc.ID, js string) {
 func (v *view) Navigate(url string) {
 	v.guard.Trust(url)
 	dispatchMain(func() {
+		if !v.open() {
+			return
+		}
 		req := objc.ID(cls("NSURLRequest")).Send(sel("requestWithURL:"), nsURL(url))
 		v.wk.Send(sel("loadRequest:"), req)
 	})
@@ -225,12 +232,18 @@ func (v *view) Navigate(url string) {
 func (v *view) LoadHTML(html string) {
 	v.guard.Trust("")
 	dispatchMain(func() {
+		if !v.open() {
+			return
+		}
 		v.wk.Send(sel("loadHTMLString:baseURL:"), nsString(html), objc.ID(0))
 	})
 }
 
 func (v *view) InitScript(js string) {
 	dispatchMain(func() {
+		if !v.open() {
+			return
+		}
 		ucc := v.wk.Send(sel("configuration")).Send(sel("userContentController"))
 		addUserScript(ucc, js)
 	})
@@ -238,6 +251,9 @@ func (v *view) InitScript(js string) {
 
 func (v *view) Eval(js string) {
 	dispatchMain(func() {
+		if !v.open() {
+			return
+		}
 		// nil completion handler - fire and forget, like the other backends.
 		v.wk.Send(sel("evaluateJavaScript:completionHandler:"), nsString(js), objc.ID(0))
 	})

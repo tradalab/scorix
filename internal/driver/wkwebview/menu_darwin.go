@@ -303,6 +303,9 @@ func (w *win) popupPoint(x, y int) (nsPoint, bool) {
 	if !ok {
 		return nsPoint{}, false
 	}
+	if !w.view.open() {
+		return nsPoint{}, false
+	}
 	content, ok := rectOf(w.view.wk, "frame")
 	if !ok {
 		return nsPoint{}, false
