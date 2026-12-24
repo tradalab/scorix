@@ -341,19 +341,22 @@ func (m *Module) OnStart() error {
 
 func (m *Module) OnStop() error {
 	logger.Info("[sqlx] stopping")
-	m.mu.RLock()
-	db := m.db
-	m.mu.RUnlock()
-	if db == nil {
-		return nil
-	}
-	if err := db.Close(); err != nil {
-		logger.Error(fmt.Sprintf("[sqlx] close error: %v", err))
-	}
 	return nil
 }
 
+// OnUnload closes the database OnLoad opened. Closing on stop instead left a
+// module that was loaded but never started holding the file open, which on
+// Windows keeps it locked until the process exits.
 func (m *Module) OnUnload() error {
+	m.mu.Lock()
+	db := m.db
+	m.db = nil
+	m.mu.Unlock()
+	if db != nil {
+		if err := db.Close(); err != nil {
+			logger.Error(fmt.Sprintf("[sqlx] close error: %v", err))
+		}
+	}
 	logger.Info("[sqlx] unloaded")
 	return nil
 }

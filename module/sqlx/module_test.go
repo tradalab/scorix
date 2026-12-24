@@ -435,7 +435,7 @@ func TestADriverNamedByTheEnvironmentGetsItsOwnPool(t *testing.T) {
 			if err := mgr.LoadAll(); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = m.OnStop() })
+			t.Cleanup(func() { _ = m.OnUnload() })
 			if got := m.DB().Stats().MaxOpenConnections; got != c.want {
 				t.Fatalf("a pool of %d connections, want %d", got, c.want)
 			}
