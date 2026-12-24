@@ -224,11 +224,10 @@ func currentRT() *rt {
 }
 
 // activateApp brings the app forward. activateIgnoringOtherApps: is deprecated on
-// macOS 14 and only partly honoured there; activate is its replacement.
+// macOS 14 but still forces activation, which a just-launched app needs. Its
+// replacement, activate, is cooperative: while another app (a terminal, the CI
+// runner) is frontmost it may leave this one inactive, and then the page never
+// gets keyboard focus: the likely reason the macOS e2e Cmd+A/Cmd+C test failed.
 func activateApp(app objc.ID) {
-	if mac.Responds(app, "activate") {
-		app.Send(sel("activate"))
-		return
-	}
 	app.Send(sel("activateIgnoringOtherApps:"), true)
 }
