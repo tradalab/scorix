@@ -79,7 +79,7 @@ func TestTheAuthenticatorNamesTheOwnerAndRefusesEveryBadToken(t *testing.T) {
 	if sc, ok := ScopesFrom(ctx); !ok || len(sc) != 1 {
 		t.Fatalf("scopes %v", sc)
 	}
-	for name, token := range map[string]string{"expired": expired, "unknown": unknown, "typo": tok[:20] + "0" + tok[21:]} {
+	for name, token := range map[string]string{"expired": expired, "unknown": unknown, "typo": typoAt(tok, 20)} {
 		if _, err := a.Authenticate(context.Background(), call(token)); fault.CodeOf(err) != fault.CodeUnauthenticated {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -102,4 +102,14 @@ func TestValidRefusesATokenWithoutThePrefixOrWithAShortBodyEvenWithARightChecksu
 	if Valid("scx", "scx_"+short+"_"+checksum("scx_"+short)) {
 		t.Fatal("a token with a 42 character body passed")
 	}
+}
+
+// typoAt changes the character at i to a different one. Always writing '0' left
+// the token unchanged whenever it already had a '0' there - one run in 62.
+func typoAt(tok string, i int) string {
+	c := byte('0')
+	if tok[i] == c {
+		c = '1'
+	}
+	return tok[:i] + string(c) + tok[i+1:]
 }
