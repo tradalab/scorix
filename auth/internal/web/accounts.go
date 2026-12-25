@@ -412,6 +412,9 @@ func (a *Accounts) setPassword(ctx context.Context, act Action, u identity.User,
 	if err := dir.SetPassword(ctx, u.ID, phc); err != nil {
 		return identity.User{}, err
 	}
+	if err := dir.DropResets(ctx, u.ID); err != nil {
+		return identity.User{}, err
+	}
 	u, err = a.restamp(ctx, u.ID, keep, func(u *identity.User) error {
 		u.MustChange, u.MustChangeSince = mustChange, time.Time{}
 		if mustChange {
@@ -676,6 +679,11 @@ func (a *Accounts) write(ctx context.Context, dir identity.AccountStore, id stri
 			}
 		}
 		if err := a.bindRoles(ctx, id, *change.Roles); err != nil {
+			return identity.User{}, err
+		}
+	}
+	if change.Email != nil || change.Login != nil {
+		if err := dir.DropResets(ctx, id); err != nil {
 			return identity.User{}, err
 		}
 	}

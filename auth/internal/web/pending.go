@@ -195,6 +195,8 @@ func (s *Server) takeOIDC(ctx context.Context, state string) (pendingOIDC, bool)
 
 type magicWire struct {
 	UserID  string    `json:"user,omitempty"`
+	Stamp   string    `json:"stamp,omitempty"`
+	Address string    `json:"address,omitempty"`
 	Code    string    `json:"code"`
 	Next    string    `json:"next"`
 	Expires time.Time `json:"expires"`
@@ -202,14 +204,14 @@ type magicWire struct {
 	Browser string    `json:"browser"`
 }
 
-func magicCodeHash(code string) string { return pendingKey(sha256.Sum256([]byte(code))) }
+func magicHash(v string) string { return pendingKey(sha256.Sum256([]byte(v))) }
 
 func (s *Server) loadMagic(ctx context.Context, browser [32]byte, take bool) (*magicRequest, bool) {
 	w, p, ok := loadPending[magicWire](ctx, s, kindMagic, pendingKey(browser), take)
 	if !ok {
 		return nil, false
 	}
-	req := &magicRequest{userID: w.UserID, code: w.Code, next: w.Next, expires: w.Expires, attempts: p.Attempts, browser: browser}
+	req := &magicRequest{userID: w.UserID, stamp: w.Stamp, address: w.Address, code: w.Code, next: w.Next, expires: w.Expires, attempts: p.Attempts, browser: browser}
 	if _, err := hex.Decode(req.token[:], []byte(w.Token)); err != nil {
 		return nil, false
 	}

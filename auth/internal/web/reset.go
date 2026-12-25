@@ -202,9 +202,6 @@ func (s *Server) resetSubmit(w http.ResponseWriter, r *http.Request) {
 	if _, err := acc.RevokeTokens(ctx, u, reasonReset); err != nil {
 		logf(ctx, "web: the access tokens were not revoked after a password reset", "user", u.ID, "err", err)
 	}
-	if err := dir.DropResets(ctx, u.ID); err != nil {
-		logf(ctx, "web: the other password reset links were not dropped", "user", u.ID, "err", err)
-	}
 	if err := th.Succeed(ctx, identity.AccountKey(u.Login)); err != nil {
 		logf(ctx, "web: the sign-in throttle was not cleared", "user", u.ID, "err", err)
 	}

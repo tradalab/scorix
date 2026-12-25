@@ -28,6 +28,8 @@ const (
 
 type magicRequest struct {
 	userID   string
+	stamp    string
+	address  string
 	code     string
 	next     string
 	expires  time.Time
@@ -140,14 +142,18 @@ func (s *Server) magicUser(ctx context.Context, login string) (identity.User, st
 	} else if err != nil {
 		return identity.User{}, "", err
 	}
-	to := u.Email
-	if to == "" && strings.Contains(u.Login, "@") {
-		to = u.Login
-	}
+	to := mailAddress(u)
 	if !s.magicAllowed(u) || to == "" {
 		return identity.User{}, "", nil
 	}
 	return u, to, nil
+}
+
+func mailAddress(u identity.User) string {
+	if u.Email == "" && strings.Contains(u.Login, "@") {
+		return u.Login
+	}
+	return u.Email
 }
 
 func (s *Server) magicAllowed(u identity.User) bool {
@@ -205,7 +211,7 @@ func (s *Server) magicSend(w http.ResponseWriter, r *http.Request, t texts, next
 		s.unavailable(w, r, t, err)
 		return
 	}
-	req := &magicRequest{userID: u.ID, code: magicCodeHash(code), next: LocalPath(next), expires: s.now().Add(s.opts.Lifetimes.Or().MagicLink),
+	req := &magicRequest{userID: u.ID, stamp: u.Stamp, address: magicHash(to), code: magicHash(code), next: LocalPath(next), expires: s.now().Add(s.opts.Lifetimes.Or().MagicLink),
 		token: sha256.Sum256([]byte(token)), browser: sha256.Sum256([]byte(browser))}
 	if err := s.keepMagic(ctx, req); err != nil {
 		s.unavailable(w, r, t, err)
@@ -243,7 +249,7 @@ func (s *Server) mail(ctx context.Context, kind string, u identity.User, to, lan
 
 func (s *Server) keepMagic(ctx context.Context, req *magicRequest) error {
 	err := s.keepPending(ctx, kindMagic, pendingKey(req.browser), "", false, req.expires,
-		magicWire{UserID: req.userID, Code: req.code, Next: req.next, Expires: req.expires, Token: pendingKey(req.token), Browser: pendingKey(req.browser)})
+		magicWire{UserID: req.userID, Stamp: req.stamp, Address: req.address, Code: req.code, Next: req.next, Expires: req.expires, Token: pendingKey(req.token), Browser: pendingKey(req.browser)})
 	if err != nil || req.userID == "" {
 		return err
 	}
@@ -297,7 +303,7 @@ func (s *Server) magicCode(w http.ResponseWriter, r *http.Request, t texts, next
 		s.magicGone(w, r, next)
 		return
 	}
-	right := subtle.ConstantTimeCompare([]byte(magicCodeHash(code)), []byte(req.code)) == 1 && req.userID != ""
+	right := subtle.ConstantTimeCompare([]byte(magicHash(code)), []byte(req.code)) == 1 && req.userID != ""
 	attempts := 0
 	if right {
 		_, right = s.loadMagic(ctx, req.browser, true)
@@ -335,7 +341,7 @@ func (s *Server) magicSignIn(w http.ResponseWriter, r *http.Request, req *magicR
 	case err != nil:
 		s.unavailable(w, r, s.texts(r), err)
 		return
-	case !s.magicAllowed(u):
+	case !s.magicAllowed(u), u.Stamp != req.stamp, magicHash(mailAddress(u)) != req.address:
 		s.magicGone(w, r, req.next)
 		return
 	}
