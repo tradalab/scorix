@@ -3,6 +3,7 @@ package sqlx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -440,6 +441,47 @@ func TestADriverNamedByTheEnvironmentGetsItsOwnPool(t *testing.T) {
 				t.Fatalf("a pool of %d connections, want %d", got, c.want)
 			}
 		})
+	}
+}
+
+func sqliteManager(m *Module) *module.Manager {
+	mgr := module.NewManager(&config.Config{Modules: map[string]any{"sqlx": map[string]any{"enabled": true, "dsn": ":memory:"}}}, deafCore{}, nil)
+	mgr.Register(m)
+	return mgr
+}
+
+func TestAfterUnloadTheHandleAnswersClosedInsteadOfNil(t *testing.T) {
+	m := New()
+	mgr := sqliteManager(m)
+	if err := mgr.LoadAll(); err != nil {
+		t.Fatal(err)
+	}
+	mgr.StopAll()
+	if err := m.DB().Ping(); err != nil {
+		t.Fatalf("the database closed on stop, before other modules unloaded: %v", err)
+	}
+	mgr.UnloadAll()
+	if m.DB() == nil {
+		t.Fatal("DB() is nil after unload, so a late caller panics")
+	}
+	if err := m.DB().Ping(); err == nil {
+		t.Fatal("the database is still open after unload")
+	}
+}
+
+func TestAFailedLoadClosesTheDatabaseItOpened(t *testing.T) {
+	var opened *sqlx.DB
+	m := New(func(m *Module) {
+		m.initScripts = append(m.initScripts, func(_ context.Context, db *sqlx.DB) error {
+			opened = db
+			return errors.New("migration failed")
+		})
+	})
+	if err := sqliteManager(m).LoadAll(); err == nil {
+		t.Fatal("a failing init script loaded the module")
+	}
+	if err := opened.Ping(); err == nil {
+		t.Fatal("the database stays open after a failed load")
 	}
 }
 

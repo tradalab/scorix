@@ -230,7 +230,7 @@ func (m *Module) RegisterDriver(name string, init DriverInitializer) {
 func (m *Module) Name() string    { return "sqlx" }
 func (m *Module) Version() string { return "1.0.0" }
 
-// DB returns nil before OnLoad completes.
+// DB returns nil before OnLoad opens the database, and a closed handle after OnUnload.
 func (m *Module) DB() *sqlx.DB {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -308,6 +308,12 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	m.mu.Lock()
 	m.db = db
 	m.mu.Unlock()
+	loaded := false
+	defer func() {
+		if !loaded {
+			_ = db.Close()
+		}
+	}()
 
 	loggedDesc := dbDesc
 	if !isSQLite(m.cfg.Driver) {
@@ -331,6 +337,7 @@ func (m *Module) OnLoad(ctx *module.Context) error {
 	module.Expose(m, "Ping", ctx.IPC, module.AtDevice())
 	module.Expose(m, "Stats", ctx.IPC, module.AtDevice())
 
+	loaded = true
 	return nil
 }
 
@@ -350,7 +357,6 @@ func (m *Module) OnStop() error {
 func (m *Module) OnUnload() error {
 	m.mu.Lock()
 	db := m.db
-	m.db = nil
 	m.mu.Unlock()
 	if db != nil {
 		if err := db.Close(); err != nil {
