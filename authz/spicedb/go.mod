@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/authzed/authzed-go v1.11.0
-	github.com/tradalab/scorix v0.46.1
+	github.com/tradalab/scorix v0.46.2
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa
 	google.golang.org/grpc v1.83.1
 	google.golang.org/protobuf v1.36.11
