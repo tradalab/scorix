@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -254,6 +255,8 @@ func (c *Client) checkIDClaims(claims map[string]any) error {
 	return nil
 }
 
+const donePage = "<!doctype html><title>Signed in</title><p>You can close this tab and go back to the app.</p>"
+
 // Loopback signs in through the system browser and a redirect to 127.0.0.1 on a free port
 // (RFC 8252). open shows the person the URL; the listener takes one redirect and closes.
 func (c *Client) Loopback(ctx context.Context, open func(url string) error, extra ...oauth2.AuthCodeOption) (*Tokens, error) {
@@ -270,7 +273,9 @@ func (c *Client) Loopback(ctx context.Context, open func(url string) error, extr
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, "<!doctype html><title>Signed in</title><p>You can close this tab and go back to the app.</p>")
+		w.Header().Set("Content-Length", strconv.Itoa(len(donePage)))
+		_, _ = io.WriteString(w, donePage)
+		_ = http.NewResponseController(w).Flush()
 		select {
 		case got <- r.URL.Query():
 		default:
