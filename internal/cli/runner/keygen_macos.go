@@ -71,8 +71,8 @@ func KeygenMacOSCert(ctx context.Context, opt KeygenMacOSCertOptions) (*KeygenMa
 		}
 		name = strings.TrimSpace(app) + " Code Signing"
 	}
-	if strings.HasPrefix(name, "Developer ID") || strings.HasPrefix(name, "Apple ") {
-		return nil, fmt.Errorf("--name %q would pass for an Apple certificate; pick a name of your own", name)
+	if err := refuseAppleName(name); err != nil {
+		return nil, err
 	}
 	years := opt.Years
 	if years <= 0 {
@@ -140,6 +140,13 @@ The certificate is %s; its password is printed above as MACOS_CERT_PW.
 Every build signed with it counts as the same app; a new certificate makes the next
 update ask for permissions again, and the updater refuses it over the old one.
 `, res.Identity, res.SHA1, res.NotAfter.Format("2006-01-02"), where, res.Identity, deleteHint)
+}
+
+func refuseAppleName(name string) error {
+	if strings.HasPrefix(name, "Developer ID") || strings.HasPrefix(name, "Apple ") {
+		return fmt.Errorf("the name %q would pass for an Apple certificate; pick a name of your own with --name", name)
+	}
+	return nil
 }
 
 func selfSignedCodeSigningCert(name string, years int) (*rsa.PrivateKey, []byte, error) {

@@ -164,13 +164,16 @@ func builtinTools(s *Server) []tool {
 			},
 		},
 		{
-			name:        "scorix_init",
-			timeout:     30 * time.Minute,
-			description: "Scaffold a new scorix project: manifest, proto surface, SQL schema, Go entrypoint and the frontend shell.",
+			name:    "scorix_init",
+			timeout: 30 * time.Minute,
+			description: "Scaffold a new scorix project: manifest, proto surface, SQL schema, Go entrypoint and the frontend shell. " +
+				"It also makes the app's signing keys: the private halves go to files outside the project, and the result names the folder, never a value.",
 			schema: obj(map[string]any{
-				"name":  strProp("app name; defaults to the directory name"),
-				"dir":   dirProp(),
-				"shell": strProp("frontend scaffold: nextjs | vite-react | vanilla-ts (default nextjs)"),
+				"name":     strProp("app name; defaults to the directory name"),
+				"dir":      dirProp(),
+				"shell":    strProp("frontend scaffold: nextjs | vite-react | vanilla-ts (default nextjs)"),
+				"no_keys":  boolProp("make no signing keys; scorix keygen makes them later"),
+				"keys_dir": strProp("parent folder of the private keys, outside any repository (default <user config dir>/scorix/keys)"),
 			}),
 			run: func(ctx context.Context, a args, out io.Writer) error {
 				return runner.Init(ctx, runner.InitOptions{
@@ -178,6 +181,8 @@ func builtinTools(s *Server) []tool {
 					Name:    a.str("name", ""),
 					Dir:     a.str("dir", "."),
 					Shell:   a.str("shell", ""),
+					NoKeys:  a.truthy("no_keys"),
+					KeysDir: a.str("keys_dir", ""),
 				})
 			},
 		},

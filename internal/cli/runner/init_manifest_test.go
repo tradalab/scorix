@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,7 @@ import (
 func scaffoldManifest(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
-	if err := writeTemplateFS("static/project", dir, map[string]string{"Name": "hello", "Package": "hello", "Shell": "vanilla-ts"}); err != nil {
+	if err := writeTemplateFS("static/project", dir, projectTemplateData("hello", "vanilla-ts")); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "scorix.yaml"))
@@ -48,7 +49,7 @@ func TestScaffoldGrantsNoCapabilityItRegistersNoModuleFor(t *testing.T) {
 
 func TestScaffoldAllowlistExampleStaysValidYAMLWhenUncommented(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeTemplateFS("static/project", dir, map[string]string{"Name": "hello", "Package": "hello", "Shell": "vanilla-ts"}); err != nil {
+	if err := writeTemplateFS("static/project", dir, projectTemplateData("hello", "vanilla-ts")); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "scorix.yaml"))
@@ -66,5 +67,24 @@ func TestScaffoldAllowlistExampleStaysValidYAMLWhenUncommented(t *testing.T) {
 	}
 	if !cfg.Security.Allowlist["notification"] {
 		t.Fatalf("allowlist = %v after uncommenting, want notification granted", cfg.Security.Allowlist)
+	}
+}
+
+func TestANewAppsFilesHaveNoUnfilledField(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeTemplateFS("static/project", dir, projectTemplateData("hello", "vanilla-ts")); err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if strings.Contains(string(data), noValue) {
+			t.Errorf("%s holds %s, which the macOS packager refuses", p, noValue)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

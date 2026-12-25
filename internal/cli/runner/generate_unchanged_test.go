@@ -125,7 +125,7 @@ func TestGenerateModelCountsTheSameFilesWhetherItWritesOrChecks(t *testing.T) {
 // The icon is the one binary here, and the file an app replaces with its own art.
 func TestScaffoldingKeepsAnIconTheAppAlreadyHas(t *testing.T) {
 	dir := t.TempDir()
-	data := map[string]string{"Name": "demo", "Package": "demo", "Shell": "vanilla-ts"}
+	data := projectTemplateData("demo", "vanilla-ts")
 	if err := writeTemplateFS("static/project", dir, data); err != nil {
 		t.Fatal(err)
 	}

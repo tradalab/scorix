@@ -12,11 +12,38 @@ shell:
 model:
   schema: idl/schema.sql
 
+package:
+  manufacturer: {{ .Name }}
+  # What the release workflow builds. It reads these lines as text: keep one target per line.
+  # targets:
+  #   - { os: windows, arch: amd64, format: msi }
+  #   - { os: darwin, arch: universal, format: dmg }
+  #   - { os: linux, arch: amd64, format: appimage }
+{{- with .UpgradeCode }}
+  windows:
+    upgrade_code: {{ . }} # made for this app: never copy it to another app or change it after a release
+{{- end }}
+  sign:
+    macos:
+      enabled: true # ad-hoc until the env below names a certificate
+      identity_env: MACOS_SIGN_IDENTITY
+  update:
+    checksums: true
+    appcast: true
+    sign_key_env: SCORIX_UPDATE_PRIVATE_KEY
+{{- with .AptPublicKey }}
+  # Installed .deb copies update through this apt repository; its signing key is made already.
+  # linux:
+  #   apt:
+  #     url: https://cdn.example.com/{{ $.Name }}/apt
+  #     public_key: {{ . }}
+{{- end }}
+
 # Runtime manifest (embedded; read by app.New)
 app:
   name: {{ .Name }}
-  version: 1.0.0
-  identifier: com.example.{{ .Name }}
+  version: {{ .Version }}
+  identifier: {{ .Identifier }}
   single_instance: true # a second launch activates the running window and exits
   # protocols: [{{ .Name }}] # register {{ .Name }}:// links to open this app (sys:open-url)
   # file_types: [".ext"] # open matching files with this app (sys:open-file)
@@ -71,7 +98,16 @@ security:
 # mcp:
 #   enabled: true
 
+{{ with .UpdaterPublicKey -}}
+modules:
+  updater:
+    enabled: false # true once endpoints answer; then grant updater in security.allowlist too
+    public_key_base_64: {{ . }} # replacing it stops every installed copy from updating
+    # provider: appcast # the release workflow publishes the feed only with this line
+    # endpoints: ["https://cdn.example.com/{{ $.Name }}/appcast.json"]
+{{- else -}}
 # modules:
+{{- end }}
 #   http:
 #     enabled: true
 #     allow: ["api.example.com", "*.example.org"] # mod:http:Fetch denies everything else

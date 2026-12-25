@@ -147,7 +147,7 @@ func privateKeyWhere(p string) string {
 
 func refuseInsideRepo(root, out string) error {
 	if rel, err := filepath.Rel(root, out); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("--out %s is inside the app, where a commit can pick it up; write the private key outside it", out)
+		return fmt.Errorf("%s is inside the app, where a commit can pick it up; write the private key outside it", out)
 	}
 	if !hasTool("git") {
 		return nil
@@ -157,7 +157,7 @@ func refuseInsideRepo(root, out string) error {
 		dir = filepath.Dir(dir)
 	}
 	if top, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
-		return fmt.Errorf("--out %s is inside the git repository %s; write the private key outside any repository", out, strings.TrimSpace(string(top)))
+		return fmt.Errorf("%s is inside the git repository %s; write the private key outside any repository", out, strings.TrimSpace(string(top)))
 	}
 	return nil
 }

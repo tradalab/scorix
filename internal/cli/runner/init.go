@@ -19,13 +19,17 @@ type InitOptions struct {
 	Name    string
 	Dir     string
 	Shell   string
+	NoKeys  bool
+	KeysDir string
 	JSONOut io.Writer // non-nil switches the result to one JSON document on this writer
 }
 
 type InitResult struct {
-	Name  string `json:"name,omitempty"`
-	Dir   string `json:"dir,omitempty"`
-	Shell string `json:"shell,omitempty"`
+	Name        string    `json:"name,omitempty"`
+	Dir         string    `json:"dir,omitempty"`
+	Shell       string    `json:"shell,omitempty"`
+	UpgradeCode string    `json:"upgrade_code,omitempty"`
+	Keys        *InitKeys `json:"keys,omitempty"`
 }
 
 func Init(ctx context.Context, opt InitOptions) error {
@@ -60,15 +64,27 @@ func initProject(ctx context.Context, opt InitOptions, res *InitResult) error {
 	}
 	res.Shell = shell.Name
 
-	data := map[string]string{
-		"Name":    opt.Name,
-		"Package": strings.ToLower(opt.Name),
-		"Shell":   shell.Name,
+	if !fileExists(filepath.Join(root, "go.mod")) {
+		if err := module.CheckImportPath(opt.Name); err != nil {
+			return fmt.Errorf("the app name is also its Go module path: %w", err)
+		}
+	}
+
+	data := projectTemplateData(opt.Name, shell.Name)
+	if !fileExists(filepath.Join(root, "scorix.yaml")) {
+		if err := addInitIdentity(ctx, opt, root, data, res); err != nil {
+			return err
+		}
 	}
 
 	if err := writeTemplateFS("static/project", root, data); err != nil {
 		return err
 	}
+
+	if err := res.Keys.writeAptPublic(root); err != nil {
+		return err
+	}
+	res.Keys.print(os.Stdout)
 
 	pinnedAs := ""
 
@@ -168,6 +184,16 @@ func initProject(ctx context.Context, opt InitOptions, res *InitResult) error {
 	fmt.Println("\nSuccess!")
 
 	return nil
+}
+
+func projectTemplateData(name, shell string) map[string]string {
+	return map[string]string{
+		"Name":       name,
+		"Package":    strings.ToLower(name),
+		"Shell":      shell,
+		"Identifier": "com.example." + name,
+		"Version":    "1.0.0",
+	}
 }
 
 // scorixPinVersion pins only a version known to resolve: a tag, or the pseudo-version `go install
