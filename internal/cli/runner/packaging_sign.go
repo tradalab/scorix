@@ -230,7 +230,7 @@ func signLinux(ctx context.Context, bc *BuildContext, file string) error {
 	if key := firstNonEmpty(cfg.GPGKey, envVal(cfg.GPGKeyEnv)); key != "" {
 		args = append(args, "-u", key)
 	}
-	args = append(args, "-o", file+".sig", file)
+	args = append(args, "-o", gpgPath(file+".sig"), gpgPath(file))
 	return runTool(ctx, bc, "gpg", args, "==> gpg detach-sign: "+filepath.Base(file))
 }
 
