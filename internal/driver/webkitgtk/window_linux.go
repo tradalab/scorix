@@ -12,6 +12,7 @@ import (
 	"github.com/ebitengine/purego"
 
 	"github.com/tradalab/scorix/internal/ico"
+	"github.com/tradalab/scorix/internal/winevent"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
@@ -265,9 +266,7 @@ func (w *win) fireClose() (prevented bool) {
 	id := w.id
 	w.mu.Unlock()
 	data := window.EventData{Window: id, PreventDefault: func() { prevented = true }}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventClose, fns, data)
 	if !prevented {
 		w.mu.Lock()
 		w.closeFired = true
@@ -456,7 +455,5 @@ func (w *win) fire(evt window.Event) {
 	fns := append([]func(window.EventData){}, w.events[evt]...)
 	w.mu.Unlock()
 	data := window.EventData{Window: w.id}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(evt, fns, data)
 }

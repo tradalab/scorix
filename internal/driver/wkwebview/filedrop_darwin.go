@@ -11,6 +11,7 @@ import (
 
 	"github.com/tradalab/scorix/internal/mac"
 
+	"github.com/tradalab/scorix/internal/winevent"
 	"github.com/tradalab/scorix/window"
 )
 
@@ -137,7 +138,5 @@ func (w *win) fireFileDrop(x, y int, files []string) {
 	fns := append([]func(window.EventData){}, w.events[window.EventFileDrop]...)
 	w.mu.Unlock()
 	data := window.EventData{Window: w.id, X: x, Y: y, Files: files}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventFileDrop, fns, data)
 }

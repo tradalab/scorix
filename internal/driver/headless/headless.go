@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/tradalab/scorix/internal/winevent"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
 )
@@ -148,9 +149,7 @@ func DropFiles(w window.Window, x, y int, paths ...string) {
 	id := hw.id
 	hw.mu.Unlock()
 	data := window.EventData{Window: id, X: x, Y: y, Files: paths}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventFileDrop, fns, data)
 }
 
 // Fire lets tests simulate driver-originated runtime events.
@@ -314,9 +313,7 @@ func (w *win) Close() {
 	w.mu.Unlock()
 	prevented := false
 	data.PreventDefault = func() { prevented = true }
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventClose, fns, data)
 	if prevented {
 		return
 	}
@@ -344,9 +341,7 @@ func (w *win) fire(evt window.Event) {
 	fns := append([]func(window.EventData){}, w.events[evt]...)
 	data := window.EventData{Window: w.id, W: w.w, H: w.h, X: w.x, Y: w.y}
 	w.mu.Unlock()
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(evt, fns, data)
 }
 
 type view struct {

@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/tradalab/scorix/internal/winevent"
 	"github.com/tradalab/scorix/webview"
 	"github.com/tradalab/scorix/window"
 )
@@ -864,9 +865,7 @@ func (w *win) handleDrop(hDrop uintptr) {
 	id := w.id
 	w.mu.Unlock()
 	data := window.EventData{Window: id, X: toLogical(int(pt.x), dpi), Y: toLogical(int(pt.y), dpi), Files: files}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventFileDrop, fns, data)
 }
 
 func (w *win) updateBounds() {
@@ -1178,9 +1177,7 @@ func (w *win) fire(evt window.Event) {
 	fns := append([]func(window.EventData){}, w.events[evt]...)
 	id := w.id
 	w.mu.Unlock()
-	for _, fn := range fns {
-		fn(window.EventData{Window: id})
-	}
+	winevent.Fire(evt, fns, window.EventData{Window: id})
 }
 
 // fireClose dispatches EventClose and reports whether a handler vetoed via
@@ -1192,9 +1189,7 @@ func (w *win) fireClose() (prevented bool) {
 	id := w.id
 	w.mu.Unlock()
 	data := window.EventData{Window: id, PreventDefault: func() { prevented = true }}
-	for _, fn := range fns {
-		fn(data)
-	}
+	winevent.Fire(window.EventClose, fns, data)
 	if !prevented { // close proceeds to WM_DESTROY; dispose must not re-fire EventClose
 		w.mu.Lock()
 		w.closeFired = true
