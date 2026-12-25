@@ -362,6 +362,30 @@ func TestTheRotatedRefreshTokenIsKeptSealed(t *testing.T) {
 	}
 }
 
+func TestTwoProcessesSharingTheAccountsFileBothStaySignedInThroughRotation(t *testing.T) {
+	p := newIDP(t)
+	one, rig, _ := load(t, p)
+	if _, err := rig.Call("SignIn", map[string]any{"mode": "device"}); err != nil {
+		t.Fatal(err)
+	}
+	two, _, _ := load(t, p)
+	two.path = one.path
+	if err := two.load(); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []*Module{one, two, one, two} {
+		if _, err := m.token(context.Background(), true); err != nil {
+			t.Fatalf("refresh %d: %v", i, err)
+		}
+	}
+	if err := one.SignOut(context.Background(), AccountRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := two.token(context.Background(), true); !errors.Is(err, ErrSignedOut) {
+		t.Fatalf("after the other process signed out: %v", err)
+	}
+}
+
 func TestARefusedRefreshTokenSignsTheAccountOut(t *testing.T) {
 	p := newIDP(t)
 	m, rig, ev := load(t, p)

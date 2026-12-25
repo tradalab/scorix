@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tradalab/scorix/internal/filelock"
 	"github.com/tradalab/scorix/oauth"
 )
 
@@ -158,6 +159,19 @@ func (a *auth) get() (credential, bool, error) {
 	return c, true, nil
 }
 
+func (a *auth) alone(ctx context.Context, change func() error) error {
+	p, err := a.path()
+	if err != nil {
+		return err
+	}
+	release, err := filelock.Acquire(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return change()
+}
+
 func (a *auth) put(c credential) error {
 	s, err := a.sealer()
 	if err != nil {
@@ -212,7 +226,27 @@ func (a *auth) token(ctx context.Context) (string, error) {
 	if err != nil || !ok {
 		return "", err
 	}
-	if c.Pasted || c.Expires.IsZero() || time.Until(c.Expires) > 10*time.Second || c.Refresh == "" {
+	if c.usable() {
+		return c.Access, nil
+	}
+	var tok string
+	err = a.alone(ctx, func() error {
+		tok, err = a.refresh(ctx)
+		return err
+	})
+	return tok, err
+}
+
+func (c credential) usable() bool {
+	return c.Pasted || c.Expires.IsZero() || time.Until(c.Expires) > 10*time.Second || c.Refresh == ""
+}
+
+func (a *auth) refresh(ctx context.Context) (string, error) {
+	c, ok, err := a.get()
+	if err != nil || !ok {
+		return "", err
+	}
+	if c.usable() {
 		return c.Access, nil
 	}
 	cl, err := a.oauthClient(ctx)
@@ -301,7 +335,7 @@ func (a *auth) login(ctx context.Context, browser, pasted bool, stdin io.Reader,
 		if line == "" {
 			return errors.Join(errors.New("no token on stdin"), err)
 		}
-		return a.put(credential{Access: line, Pasted: true})
+		return a.alone(ctx, func() error { return a.put(credential{Access: line, Pasted: true}) })
 	}
 	cl, err := a.oauthClient(ctx)
 	if err != nil {
@@ -325,7 +359,8 @@ func (a *auth) login(ctx context.Context, browser, pasted bool, stdin io.Reader,
 	if err != nil {
 		return err
 	}
-	if err := a.put(credential{Issuer: cl.Provider.Issuer, Subject: tok.Subject(), Access: tok.AccessToken, Refresh: tok.RefreshToken, Expires: tok.Expiry}); err != nil {
+	c := credential{Issuer: cl.Provider.Issuer, Subject: tok.Subject(), Access: tok.AccessToken, Refresh: tok.RefreshToken, Expires: tok.Expiry}
+	if err := a.alone(ctx, func() error { return a.put(c) }); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Signed in as %s (profile %s)\n", cmp.Or(tok.Subject(), "an unnamed account"), a.profile)
@@ -333,16 +368,18 @@ func (a *auth) login(ctx context.Context, browser, pasted bool, stdin io.Reader,
 }
 
 func (a *auth) logout(ctx context.Context) error {
-	c, ok, err := a.get()
-	if err != nil || !ok {
-		return err
-	}
-	if c.Refresh != "" {
-		if cl, err := a.oauthClient(ctx); err == nil {
-			_ = cl.Revoke(ctx, c.Refresh, "refresh_token")
+	return a.alone(ctx, func() error {
+		c, ok, err := a.get()
+		if err != nil || !ok {
+			return err
 		}
-	}
-	return a.forget()
+		if c.Refresh != "" {
+			if cl, err := a.oauthClient(ctx); err == nil {
+				_ = cl.Revoke(ctx, c.Refresh, "refresh_token")
+			}
+		}
+		return a.forget()
+	})
 }
 
 func (a *auth) whoami(stdout io.Writer) error {

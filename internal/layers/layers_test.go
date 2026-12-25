@@ -36,6 +36,7 @@ var tiers = map[string]int{
 	"internal/ze":        base,
 	"internal/confvalue": base,
 	"internal/atdevice":  base,
+	"internal/filelock":  base,
 
 	"config": kernel,
 	"conf":   kernel,

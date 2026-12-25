@@ -21,6 +21,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/internal/filelock"
 	"github.com/tradalab/scorix/module"
 	"github.com/tradalab/scorix/module/browser"
 	"github.com/tradalab/scorix/oauth"
@@ -117,7 +118,26 @@ func (m *Module) load() error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, &m.saved)
+	var now saved
+	if err := json.Unmarshal(data, &now); err != nil {
+		return err
+	}
+	m.saved = now
+	return nil
+}
+
+func (m *Module) alone(ctx context.Context) (release func(), err error) {
+	if release, err = filelock.Acquire(ctx, m.path); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	err = m.load()
+	m.mu.Unlock()
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 func (m *Module) store() error {
@@ -223,6 +243,11 @@ func (m *Module) SignIn(ctx context.Context, req SignInRequest) (*Account, error
 			return nil, err
 		}
 	}
+	release, err := m.alone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	m.mu.Lock()
 	i := slices.IndexFunc(m.saved.Accounts, func(r record) bool { return r.ID == rec.ID })
 	if i >= 0 {
@@ -247,6 +272,11 @@ type AccountRequest struct {
 }
 
 func (m *Module) SignOut(ctx context.Context, req AccountRequest) error {
+	release, err := m.alone(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	m.mu.Lock()
 	id := req.ID
 	if id == "" {
@@ -259,8 +289,9 @@ func (m *Module) SignOut(ctx context.Context, req AccountRequest) error {
 	}
 	rec := m.saved.Accounts[i]
 	m.dropLocked(id)
-	err := m.store()
+	err = m.store()
 	m.mu.Unlock()
+	release()
 	if rec.Refresh != "" {
 		if s, serr := m.sealer(); serr == nil {
 			if plain, derr := s.DecryptString(rec.Refresh); derr == nil {
@@ -304,14 +335,19 @@ func (m *Module) Accounts(context.Context, struct{}) ([]Account, error) {
 	return out, nil
 }
 
-func (m *Module) Switch(_ context.Context, req AccountRequest) error {
+func (m *Module) Switch(ctx context.Context, req AccountRequest) error {
+	release, err := m.alone(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	m.mu.Lock()
 	if !slices.ContainsFunc(m.saved.Accounts, func(r record) bool { return r.ID == req.ID }) {
 		m.mu.Unlock()
 		return fault.Errorf(fault.CodeNotFound, "no signed-in account %q", req.ID)
 	}
 	m.saved.Active = req.ID
-	err := m.store()
+	err = m.store()
 	m.mu.Unlock()
 	m.changed()
 	return err
@@ -381,6 +417,11 @@ func (m *Module) token(ctx context.Context, renew bool) (*oauth2.Token, error) {
 	}
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
+	release, err := m.alone(ctx)
+	if err != nil {
+		return nil, fault.Wrap(fault.CodeUnavailable, err)
+	}
+	defer release()
 	m.mu.Lock()
 	cur := m.access[id]
 	i = slices.IndexFunc(m.saved.Accounts, func(r record) bool { return r.ID == id })
