@@ -185,7 +185,7 @@ func NewAuthenticator(a Authenticator) (*Authenticator, error) {
 	}
 	a.verify = map[string]*oidc.Authenticator{}
 	for iss, jwks := range a.Issuers {
-		v, err := oidc.New(oidc.Config{Issuer: iss, Audiences: []string{a.Audience}, JWKSURL: jwks, UserClaim: "sub", Leeway: 5 * time.Second, HTTPClient: a.Client})
+		v, err := oidc.New(oidc.Config{Issuer: iss, Audiences: []string{a.Audience}, JWKSURL: jwks, UserClaim: "sub", Token: oidc.AnyToken, Leeway: 5 * time.Second, HTTPClient: a.Client})
 		if err != nil {
 			return nil, err
 		}

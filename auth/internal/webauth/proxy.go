@@ -72,7 +72,7 @@ func NewProxy(p Proxy) (kernel.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	v, err := oidc.New(oidc.Config{Issuer: p.Issuer, Audiences: []string{p.Audience}, JWKSURL: p.JWKSURL, UserClaim: p.UserClaim, Leeway: p.Leeway, HTTPClient: p.Client})
+	v, err := oidc.New(oidc.Config{Issuer: p.Issuer, Audiences: []string{p.Audience}, JWKSURL: p.JWKSURL, UserClaim: p.UserClaim, Token: oidc.AnyToken, Leeway: p.Leeway, HTTPClient: p.Client})
 	if err != nil {
 		return nil, err
 	}

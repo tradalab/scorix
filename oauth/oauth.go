@@ -216,7 +216,7 @@ func (c *Client) tokens(ctx context.Context, tok *oauth2.Token, nonce string) (*
 	}
 	c.idsMu.Lock()
 	if c.ids == nil {
-		ids, err := oidc.New(oidc.Config{Issuer: c.Provider.Issuer, Audiences: []string{c.ClientID}, JWKSURL: c.Provider.JWKSURL, UserClaim: "sub", HTTPClient: c.httpClient()})
+		ids, err := oidc.New(oidc.Config{Issuer: c.Provider.Issuer, Audiences: []string{c.ClientID}, JWKSURL: c.Provider.JWKSURL, UserClaim: "sub", Token: oidc.IDToken, HTTPClient: c.httpClient()})
 		if err != nil {
 			c.idsMu.Unlock()
 			return nil, err

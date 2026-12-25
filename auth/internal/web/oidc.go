@@ -128,7 +128,7 @@ func (p *provider) oauthClient(ctx context.Context) (*oauth.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	lo, err := oidc.New(oidc.Config{Issuer: prov.Issuer, Audiences: []string{p.cfg.ClientID}, JWKSURL: prov.JWKSURL, UserClaim: "iss", HTTPClient: p.cfg.HTTP})
+	lo, err := oidc.New(oidc.Config{Issuer: prov.Issuer, Audiences: []string{p.cfg.ClientID}, JWKSURL: prov.JWKSURL, UserClaim: "iss", Token: oidc.EventToken, HTTPClient: p.cfg.HTTP})
 	if err != nil {
 		return nil, err
 	}

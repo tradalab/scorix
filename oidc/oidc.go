@@ -50,12 +50,27 @@ type Clients struct {
 // token names an audience it did not list. A failed refresh keeps the last list.
 type Source func(ctx context.Context) (Clients, error)
 
+// TokenKind is what a token was issued for. A token of another kind is refused even when its
+// signature, issuer and audience hold.
+type TokenKind int
+
+const (
+	// AccessToken is typed at+jwt (RFC 9068), or carries jti, scope or scp and no mark of an ID token.
+	AccessToken TokenKind = iota
+	// IDToken is what the token endpoint gives a client that signs someone in.
+	IDToken
+	// EventToken is a logout or security event token, which carries events.
+	EventToken
+	// AnyToken is every kind but EventToken, as for a proxy's assertion.
+	AnyToken
+)
+
 type Config struct {
 	// Issuer is the iss every token must carry; its discovery document names the keys.
 	Issuer string
 	// Audiences are the client ids a token's aud must name at least one of.
 	Audiences []string
-	// AuthorizedParties, when set, are the only azp a token may carry.
+	// AuthorizedParties, when set, are the only clients a token may name in azp, or else client_id.
 	AuthorizedParties []string
 	// JWKSURL skips discovery and reads the keys from this URL.
 	JWKSURL string
@@ -70,6 +85,8 @@ type Config struct {
 	ForeignParty func(ctx context.Context, azp, procedure string)
 	// PersonalOnly refuses an account the token marks personal_denied, with permission_denied.
 	PersonalOnly bool
+	// Token is the kind of token taken; the zero value takes access tokens alone.
+	Token TokenKind
 	// OnAuthenticated runs after the token passes; an error refuses the call as unauthenticated
 	// unless it is a *connect.Error, which is returned as is.
 	OnAuthenticated func(ctx context.Context, id Identity) error
@@ -160,7 +177,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, call kernel.Call) (con
 		return nil, err
 	}
 	claims := jwt.MapClaims{}
-	_, err = jwt.ParseWithClaims(raw, claims, a.key(ctx, c.Issuer),
+	tok, err := jwt.ParseWithClaims(raw, claims, a.key(ctx, c.Issuer),
 		jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"}),
 		jwt.WithIssuer(c.Issuer), jwt.WithExpirationRequired(), jwt.WithLeeway(a.cfg.Leeway), jwt.WithTimeFunc(a.now))
 	if ce, ok := errors.AsType[*connect.Error](err); ok {
@@ -168,6 +185,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, call kernel.Call) (con
 	}
 	if err != nil {
 		return nil, unauthenticated("token: %v", err)
+	}
+	if err := a.cfg.Token.admit(tok.Header, claims); err != nil {
+		return nil, err
 	}
 	aud, _ := claims.GetAudience()
 	if !names(aud, c.Audiences) {
@@ -177,7 +197,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, call kernel.Call) (con
 			return nil, unauthenticated("token is for audience %v, not this service", []string(aud))
 		}
 	}
-	if azp, _ := claims["azp"].(string); len(c.AuthorizedParties) > 0 && !slices.Contains(c.AuthorizedParties, azp) {
+	if azp := Party(claims); len(c.AuthorizedParties) > 0 && !slices.Contains(c.AuthorizedParties, azp) {
 		if a.cfg.ForeignParty == nil {
 			return nil, unauthenticated("token was issued to client %q, which may not call this service", azp)
 		}
@@ -206,6 +226,47 @@ func (a *Authenticator) Authenticate(ctx context.Context, call kernel.Call) (con
 		}
 	}
 	return kernel.WithPrincipal(ctx, kernel.Principal{Kind: kernel.User, ID: uid}), nil
+}
+
+// Party is the client a token was issued to: its azp, or client_id where an access token has none.
+func Party(claims jwt.MapClaims) string {
+	if azp, _ := claims["azp"].(string); azp != "" {
+		return azp
+	}
+	id, _ := claims["client_id"].(string)
+	return id
+}
+
+func holds(claims jwt.MapClaims, names ...string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return claims[n] != nil })
+}
+
+func (k TokenKind) admit(header map[string]any, claims jwt.MapClaims) error {
+	typ, _ := header["typ"].(string)
+	typ = strings.TrimPrefix(strings.ToLower(typ), "application/")
+	plain := typ == "" || typ == "jwt"
+	event := holds(claims, "events")
+	switch {
+	case k == EventToken && !event:
+		return unauthenticated("this is not a logout or security event token")
+	case k == EventToken:
+		return nil
+	case event:
+		return unauthenticated("a logout or security event token signs no one in")
+	case k == AnyToken:
+		return nil
+	case k == IDToken && !plain:
+		return unauthenticated("a token typed %s is not an ID token", typ)
+	case k == IDToken, typ == "at+jwt":
+		return nil
+	case !plain:
+		return unauthenticated("a token typed %s is not an access token", typ)
+	case holds(claims, "at_hash", "c_hash", "nonce"), claims["typ"] == "ID":
+		return unauthenticated("this is an ID token; send the access token instead")
+	case !holds(claims, "jti", "scope", "scp"):
+		return unauthenticated("this token has no jti, scope or scp to show it is an access token; an ID token is not taken")
+	}
+	return nil
 }
 
 func names(aud jwt.ClaimStrings, want []string) bool {

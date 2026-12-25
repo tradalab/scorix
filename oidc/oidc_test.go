@@ -116,7 +116,7 @@ func (p *idp) sign(t *testing.T, kid string, claims jwt.MapClaims) string {
 }
 
 func (p *idp) claims(extra jwt.MapClaims) jwt.MapClaims {
-	c := jwt.MapClaims{"iss": p.URL, "aud": []string{"links-app"}, "azp": "links-app", "sub": "zitadel-1", "uid": "u-1", "email": "a@b.example", "exp": time.Now().Add(time.Hour).Unix()}
+	c := jwt.MapClaims{"iss": p.URL, "aud": []string{"links-app"}, "azp": "links-app", "sub": "zitadel-1", "jti": "at-1", "uid": "u-1", "email": "a@b.example", "exp": time.Now().Add(time.Hour).Unix()}
 	for k, v := range extra {
 		if v == nil {
 			delete(c, k)
@@ -193,6 +193,7 @@ func TestEveryTokenThatShouldNotPassIsUnauthenticated(t *testing.T) {
 		"hmac confusion": bearer(forged),
 		"alg none":       bearer(unsigned),
 		"no kid":         bearer(noKid(t, p)),
+		"logout token":   bearer(p.sign(t, "rsa1", p.claims(jwt.MapClaims{"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}}))),
 	} {
 		if _, _, err := enter(a, h, false); connect.CodeOf(err) != connect.CodeUnauthenticated {
 			t.Errorf("%s = %v, want unauthenticated", name, err)
@@ -200,6 +201,61 @@ func TestEveryTokenThatShouldNotPassIsUnauthenticated(t *testing.T) {
 	}
 	if _, _, err := enter(a, bearer(p.sign(t, "rsa1", p.claims(jwt.MapClaims{"exp": time.Now().Add(-10 * time.Second).Unix()}))), false); err != nil {
 		t.Errorf("a token expired within the leeway = %v", err)
+	}
+}
+
+func TestEachKindOfTokenPassesOnlyWhereItIsAskedFor(t *testing.T) {
+	p := newIDP(t)
+	typed := func(typ string, extra jwt.MapClaims) string {
+		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, p.claims(extra))
+		tok.Header["kid"], tok.Header["typ"] = "rsa1", typ
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		s, err := tok.SignedString(p.keys["rsa1"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	event := map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}}
+	tokens := []struct {
+		name, raw             string
+		access, id, ev, asAny bool
+	}{
+		{"a Zitadel access token", typed("JWT", jwt.MapClaims{"azp": nil, "client_id": "links-app"}), true, true, false, true},
+		{"an RFC 9068 access token", typed("at+jwt", nil), true, false, false, true},
+		{"an RFC 9068 access token, long form", typed("application/at+JWT", nil), true, false, false, true},
+		{"an access token with a scope and no jti", typed("JWT", jwt.MapClaims{"jti": nil, "scope": "read"}), true, true, false, true},
+		{"a Zitadel ID token", typed("JWT", jwt.MapClaims{"jti": nil, "at_hash": "x", "nonce": "n", "client_id": "links-app"}), false, true, false, true},
+		{"a refreshed ID token with neither hash nor nonce", typed("JWT", jwt.MapClaims{"jti": nil}), false, true, false, true},
+		{"an ID token with a jti", typed("JWT", jwt.MapClaims{"at_hash": "x"}), false, true, false, true},
+		{"a Keycloak ID token", typed("JWT", jwt.MapClaims{"typ": "ID"}), false, true, false, true},
+		{"a transaction token", typed("txntoken+jwt", nil), false, false, false, true},
+		{"a logout token", typed("logout+jwt", jwt.MapClaims{"events": event}), false, false, true, false},
+		{"a logout token typed JWT", typed("JWT", jwt.MapClaims{"events": event}), false, false, true, false},
+	}
+	for kind, want := range map[TokenKind]func(i int) bool{
+		AccessToken: func(i int) bool { return tokens[i].access },
+		IDToken:     func(i int) bool { return tokens[i].id },
+		EventToken:  func(i int) bool { return tokens[i].ev },
+		AnyToken:    func(i int) bool { return tokens[i].asAny },
+	} {
+		a := authenticator(t, p, Config{Token: kind, AuthorizedParties: []string{"links-app"}})
+		for i, tok := range tokens {
+			_, _, err := enter(a, bearer(tok.raw), false)
+			if want(i) != (err == nil) || err != nil && connect.CodeOf(err) != connect.CodeUnauthenticated {
+				t.Errorf("%s where kind %d is asked for: %v, want admitted %v", tok.name, kind, err, want(i))
+			}
+		}
+	}
+}
+
+func TestATokenWithNoMarkOfEitherKindIsNotCalledAnIDToken(t *testing.T) {
+	p := newIDP(t)
+	a := authenticator(t, p, Config{})
+	_, _, err := enter(a, bearer(p.sign(t, "rsa1", p.claims(jwt.MapClaims{"jti": nil}))), false)
+	if err == nil || !strings.Contains(err.Error(), "no jti, scope or scp") {
+		t.Fatalf("refused with %v, want the claims it lacks", err)
 	}
 }
 
