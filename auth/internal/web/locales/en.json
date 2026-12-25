@@ -41,6 +41,7 @@
   "invite_intro": "Choose a password for your new account.",
   "invite_gone": "This invitation is unknown, already used or expired. Ask for a new one.",
   "confirm_intro": "Enter your password again to continue.",
+  "confirm_code_intro": "Enter your password again, and a code from your authenticator app or one of your recovery codes, to continue.",
   "password_intro": "Your password must be changed before you continue.",
   "pending_gone": "This step expired. Please sign in again.",
   "not_signed_in": "Please sign in first.",

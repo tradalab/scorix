@@ -508,8 +508,8 @@ func TestAPasskeyConfirmsAStepUp(t *testing.T) {
 		t.Fatalf("the password session already holds %+v", before.Info)
 	}
 	_, page := read(t)(b.Get(s.URL + "/auth/confirm?next=/keys"))
-	if !strings.Contains(page, `name="password"`) || !strings.Contains(page, `data-begin="/auth`+confirmPasskeyPath+`/begin"`) {
-		t.Fatalf("the confirm page does not offer both the password and a passkey: %q", page)
+	if strings.Contains(page, `name="password"`) || !strings.Contains(page, `data-begin="/auth`+confirmPasskeyPath+`/begin"`) {
+		t.Fatalf("the confirm page of a user with a passkey offers the password alone: %q", page)
 	}
 	lazy := *key
 	lazy.verify = false

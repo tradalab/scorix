@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -92,6 +93,14 @@ func isRecoveryCode(code string) bool {
 	return n > totpDigits
 }
 
+func checkCode(ctx context.Context, mfa *identity.MFA, userID, code string) error {
+	code = strings.TrimSpace(code)
+	if isRecoveryCode(code) {
+		return mfa.UseRecoveryCode(ctx, userID, code)
+	}
+	return mfa.CheckTOTP(ctx, userID, code)
+}
+
 func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	t := s.texts(r)
 	key, p, ok := s.pendingAt(r, stepMFA)
@@ -109,13 +118,7 @@ func (s *Server) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	code := strings.TrimSpace(r.PostFormValue("code"))
-	var err error
-	if isRecoveryCode(code) {
-		err = mfa.UseRecoveryCode(ctx, p.userID, code)
-	} else {
-		err = mfa.CheckTOTP(ctx, p.userID, code)
-	}
+	err := checkCode(ctx, mfa, p.userID, r.PostFormValue("code"))
 	if s.mfaRefused(w, r, err, p.userID, func(status int, msg string) { s.renderMFA(w, r, status, msg) }) {
 		return
 	}

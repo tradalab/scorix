@@ -199,8 +199,8 @@ func TestReplacingTheAuthenticatorFromASessionNeedsARecentSignIn(t *testing.T) {
 	if code != 200 || res.Request.URL.Path != "/auth/confirm" || enrollToken.MatchString(page) {
 		t.Fatalf("the enrol page after 6 minutes: %d at %s", code, res.Request.URL)
 	}
-	if code, _ := s.post(t, b, "/auth/confirm", url.Values{"password": {goodPassword}, "next": {"/auth/mfa/enroll?next=/keys"}}); code != 200 {
-		t.Fatalf("confirming the password: %d", code)
+	if code, _ := s.post(t, b, "/auth/confirm", url.Values{"password": {goodPassword}, "code": {totp.Code(old, s.clock.at())}, "next": {"/auth/mfa/enroll?next=/keys"}}); code != 200 {
+		t.Fatalf("confirming the password and the old code: %d", code)
 	}
 	res, err = b.Get(s.URL + "/auth/mfa/enroll?next=/keys")
 	if code, page := body(t, res, err); code != 200 || !enrollToken.MatchString(page) {

@@ -353,7 +353,7 @@ func (s *Server) isCurrentPassword(ctx context.Context, userID, pw string) (bool
 	return ok, err
 }
 
-type confirmWays struct{ password, passkey bool }
+type confirmWays struct{ password, code, passkey bool }
 
 func (c confirmWays) any() bool { return c.password || c.passkey }
 
@@ -363,13 +363,14 @@ func (s *Server) renderConfirm(w http.ResponseWriter, r *http.Request, status in
 	if err != nil || !ways.any() {
 		ways = confirmWays{password: true}
 	}
-	if ways.passkey && r.URL.Query().Get("acr") != "" {
-		ways.password = false
-	}
 	v := view{T: t, Title: t.Get("title_confirm"), Intro: t.Get("confirm_intro"), Error: msg, Next: next}
 	if ways.password {
 		v.Action, v.Submit = s.Path("/confirm"), t.Get("confirm")
 		v.Fields = []field{{Name: "password", Type: "password", Label: t.Get("password"), Auto: "current-password", Required: true, Focus: true}}
+		if ways.code {
+			v.Intro = t.Get("confirm_code_intro")
+			v.Fields = append(v.Fields, field{Name: "code", Type: "text", Label: t.Get("mfa_code"), Auto: "one-time-code", Required: true})
+		}
 	} else {
 		v.Intro = t.Get("confirm_passkey_intro")
 	}
@@ -409,17 +410,25 @@ func (s *Server) waysOf(ctx context.Context, userID string) (identity.User, conf
 	if ways.passkey, err = s.hasPasskeys(ctx, u.ID); err != nil {
 		return u, ways, err
 	}
+	if st, _ := s.attached(); st.MFA != nil {
+		_, err := st.MFA.Factor(ctx, u.ID, identity.FactorTOTP)
+		if err != nil && !errors.Is(err, identity.ErrNoFactor) {
+			return u, ways, err
+		}
+		ways.code = err == nil
+	}
+	ways.password = ways.password && (ways.code || !ways.passkey)
 	return u, ways, nil
 }
 
 // Confirmable reports whether userID can confirm it is them on the confirm page, which renews
-// the sign-in time, and whether that also meets acr: only a passkey gives the second-factor acr.
+// the sign-in time, and whether that also meets acr: a passkey, or a password with a code, does.
 func (s *Server) Confirmable(ctx context.Context, userID, acr string) (bool, error) {
 	_, ways, err := s.waysOf(ctx, userID)
 	if err != nil || acr == "" {
 		return ways.any(), err
 	}
-	return ways.passkey && acr == s.acr(), nil
+	return (ways.passkey || ways.password && ways.code) && acr == s.acr(), nil
 }
 
 func (s *Server) confirmPage(w http.ResponseWriter, r *http.Request) {
@@ -496,9 +505,24 @@ func (s *Server) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 		s.unavailable(w, r, t, err)
 		return
 	}
+	proved := []string{"pwd"}
+	if ways.code {
+		mfa := s.MFA()
+		if mfa == nil {
+			s.unavailable(w, r, t, errors.New("web: no second factor store is attached"))
+			return
+		}
+		err := checkCode(ctx, mfa, u.ID, r.PostFormValue("code"))
+		if s.mfaRefused(w, r, err, u.ID, func(status int, msg string) { s.renderConfirm(w, r, status, msg, next) }) {
+			return
+		}
+		proved, sess.Info.Acr = append(proved, "otp"), s.acr()
+	}
 	sess.Info.AuthTime = s.now()
-	if !slices.Contains(sess.Info.Amr, "pwd") {
-		sess.Info.Amr = append(sess.Info.Amr, "pwd")
+	for _, m := range proved {
+		if !slices.Contains(sess.Info.Amr, m) {
+			sess.Info.Amr = append(sess.Info.Amr, m)
+		}
 	}
 	if err := s.rotateSession(w, r, sess); err != nil {
 		s.unavailable(w, r, t, err)

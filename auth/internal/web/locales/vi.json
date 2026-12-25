@@ -41,6 +41,7 @@
   "invite_intro": "Hãy đặt mật khẩu cho tài khoản mới của bạn.",
   "invite_gone": "Lời mời này không tồn tại, đã được dùng hoặc đã hết hạn. Hãy xin một lời mời mới.",
   "confirm_intro": "Vui lòng nhập lại mật khẩu để tiếp tục.",
+  "confirm_code_intro": "Vui lòng nhập lại mật khẩu, kèm mã trong ứng dụng xác thực hoặc một mã khôi phục, để tiếp tục.",
   "password_intro": "Bạn cần đổi mật khẩu trước khi tiếp tục.",
   "pending_gone": "Bước này đã hết hạn. Vui lòng đăng nhập lại.",
   "not_signed_in": "Vui lòng đăng nhập trước.",

@@ -250,7 +250,7 @@ func TestAnAppCanRewordEveryMail(t *testing.T) {
 	silent.none(t)
 }
 
-func TestAnAcrStepUpConfirmsHereOnlyWithAPasskey(t *testing.T) {
+func TestAnAcrStepUpConfirmsHereOnlyWithASecondFactor(t *testing.T) {
 	s, st, _ := passkeySite(t, Options{MFAACR: "mfa"})
 	ana := s.user(t, identity.User{Login: "ana"}, goodPassword)
 	ctx := context.Background()
