@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/casbin/casbin/v3 v3.12.0
-	github.com/tradalab/scorix v0.47.0
+	github.com/tradalab/scorix v0.48.0
 )
 
 require (
