@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/kernel"
@@ -15,7 +16,8 @@ import (
 )
 
 // Resource makes the Mux an OAuth protected resource (RFC 9728) for remote MCP clients. URL is
-// the endpoint's absolute URL, the audience tokens must be issued for (RFC 8707).
+// the endpoint's absolute URL, the audience tokens must be issued for (RFC 8707). Scopes, which
+// clients ask the authorization server for, are permission names, as AgentAuth reads a token's.
 type Resource struct {
 	URL                  string
 	AuthorizationServers []string
@@ -81,7 +83,8 @@ func (m *Mux) challenge(err error) string {
 }
 
 // AgentAuth runs inner, an oidc.Authenticator, and accepts only tokens whose aud names resource.
-// The caller becomes Principal{Agent, "mcp:<azp or client_id>"} acting for the token's user.
+// The caller becomes Principal{Agent, "mcp:<azp or client_id>"} acting for the token's user; a
+// scope or scp claim limits it to the permissions named there, as kernel.WithAbilities does.
 func AgentAuth(inner kernel.Authenticator, resource string) kernel.Authenticator {
 	return kernel.AuthenticatorFunc(func(ctx context.Context, call kernel.Call) (context.Context, error) {
 		out, err := inner.Authenticate(ctx, call)
@@ -96,14 +99,17 @@ func AgentAuth(inner kernel.Authenticator, resource string) kernel.Authenticator
 		if !slices.Contains(aud, resource) {
 			return nil, fault.New(fault.CodeUnauthenticated, "the access token was issued for another resource")
 		}
+		if id.Claims["authorization_details"] != nil {
+			return nil, fault.New(fault.CodeUnauthenticated, "the access token is limited by authorization_details, which this server cannot enforce")
+		}
+		if granted, limited := scopesOf(id.Claims); limited {
+			out = kernel.WithAbilities(out, granted)
+		}
 		user, _ := kernel.PrincipalFrom(out)
 		if user.Kind != kernel.User {
 			return out, nil
 		}
-		client, _ := id.Claims["azp"].(string)
-		if client == "" {
-			client, _ = id.Claims["client_id"].(string)
-		}
+		client := oidc.Party(id.Claims)
 		if client == "" {
 			return nil, fault.New(fault.CodeUnauthenticated, "the access token names no client")
 		}
@@ -111,6 +117,27 @@ func AgentAuth(inner kernel.Authenticator, resource string) kernel.Authenticator
 		out = kernel.WithAct(out, []kernel.Principal{user, agent})
 		return kernel.WithPrincipal(out, agent), nil
 	})
+}
+
+func scopesOf(claims map[string]any) (granted []string, limited bool) {
+	for _, name := range []string{"scope", "scp"} {
+		v, present := claims[name]
+		if !present {
+			continue
+		}
+		limited = true
+		switch v := v.(type) {
+		case string:
+			granted = append(granted, strings.Fields(v)...)
+		case []any:
+			for _, s := range v {
+				if s, ok := s.(string); ok {
+					granted = append(granted, s)
+				}
+			}
+		}
+	}
+	return slices.DeleteFunc(granted, func(s string) bool { return s == "*" }), limited
 }
 
 func absolute(raw string) bool {

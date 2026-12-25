@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -39,10 +40,13 @@ func newIssuer(t *testing.T) *issuer {
 	return is
 }
 
-func (is *issuer) token(t *testing.T, aud, azp string) string {
-	claims := jwt.MapClaims{"iss": "https://idp.test", "aud": aud, "sub": "ana", "exp": time.Now().Add(time.Hour).Unix()}
+func (is *issuer) token(t *testing.T, aud, azp string, extra ...jwt.MapClaims) string {
+	claims := jwt.MapClaims{"iss": "https://idp.test", "aud": aud, "sub": "ana", "jti": "at-1", "exp": time.Now().Add(time.Hour).Unix()}
 	if azp != "" {
 		claims["azp"] = azp
+	}
+	for _, e := range extra {
+		maps.Copy(claims, e)
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
 	tok.Header["kid"] = "k"
@@ -114,6 +118,45 @@ func TestARemoteClientFollowsThe401ToTheMetadataAndThenCallsAsAnAgent(t *testing
 	text, _ := json.Marshal(out)
 	if code != 200 || !strings.Contains(string(text), `agent=mcp:claude-desktop for ana`) {
 		t.Fatalf("%d %s", code, text)
+	}
+}
+
+func TestAnAgentActsOnlyWithinTheScopeOfItsToken(t *testing.T) {
+	is := newIssuer(t)
+	const resource = "https://app.test/mcp"
+	ids, err := oidc.New(oidc.Config{Issuer: "https://idp.test", Audiences: []string{resource}, JWKSURL: is.URL, UserClaim: "sub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	everything := kernel.PolicyFunc(func(context.Context, kernel.Principal, string) error { return nil })
+	for _, c := range []struct {
+		name   string
+		claims jwt.MapClaims
+		allow  bool
+	}{
+		{"no scope claim leaves the policy to decide", nil, true},
+		{"the scope names the permission", jwt.MapClaims{"scope": "openid doc.read"}, true},
+		{"the scope names another", jwt.MapClaims{"scope": "openid doc.write"}, false},
+		{"an empty scope", jwt.MapClaims{"scope": ""}, false},
+		{"a star is a scope name, not a wildcard", jwt.MapClaims{"scope": "*"}, false},
+		{"a malformed scope", jwt.MapClaims{"scope": 7}, false},
+		{"scp as a list", jwt.MapClaims{"scp": []string{"doc.read"}}, true},
+		{"scp as a list naming another", jwt.MapClaims{"scp": []string{"doc.write"}}, false},
+	} {
+		h := http.Header{"Authorization": {"Bearer " + is.token(t, resource, "claude", c.claims)}}
+		ctx, err := AgentAuth(ids, resource).Authenticate(t.Context(), kernel.Call{Header: h})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		p, _ := kernel.PrincipalFrom(ctx)
+		_, err = kernel.Rule{Effect: kernel.EffectReadonly, Permission: "doc.read"}.AdmitRequest(ctx, p, everything)
+		if c.allow != (err == nil) || err != nil && fault.CodeOf(err) != fault.CodeDenied {
+			t.Errorf("%s: %v, want allowed %v", c.name, err, c.allow)
+		}
+	}
+	h := http.Header{"Authorization": {"Bearer " + is.token(t, resource, "claude", jwt.MapClaims{"authorization_details": []any{map[string]any{"type": "doc"}}})}}
+	if _, err := AgentAuth(ids, resource).Authenticate(t.Context(), kernel.Call{Header: h}); fault.CodeOf(err) != fault.CodeUnauthenticated {
+		t.Errorf("a token limited by authorization_details, which nothing here enforces: %v", err)
 	}
 }
 
