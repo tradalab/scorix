@@ -77,6 +77,7 @@ var tiers = map[string]int{
 	"internal/desktopentry": library,
 	"internal/devctl":       library,
 	"internal/mac":          library,
+	"internal/macsig":       library,
 	"webtoken":              library,
 	"webreq":                library,
 	"internal/apptest":      library,
