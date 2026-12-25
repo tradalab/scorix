@@ -63,7 +63,7 @@ func TestMain(m *testing.M) {
 	framed = newSite()
 	defer framed.Close()
 	a, err := app.New(app.Options{
-		Security:   &config.SandboxConfig{CSP: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self' " + framed.URL},
+		Security:   &config.SandboxConfig{CSP: "default-src 'self'; script-src 'self' 'hashed'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self' " + framed.URL},
 		Title:      "scorix e2e",
 		Width:      640,
 		Height:     480,

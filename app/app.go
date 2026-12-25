@@ -426,14 +426,14 @@ type gatedHandler struct {
 	atDevice bool
 }
 
-// cspValue maps a symbolic security.csp to a header value; unrecognized = literal
-// policy. Presets keep 'unsafe-inline' because the bridge is injected inline.
 func cspValue(s string) string {
 	switch s {
 	case "", "none":
 		return ""
 	case "default":
 		return "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:"
+	case "hashed":
+		return "default-src 'self'; script-src 'self' " + hashedSource + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'"
 	case "strict":
 		return "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'"
 	default:
@@ -1071,7 +1071,7 @@ func (a *App) assetHandler(fsys fs.FS) http.Handler {
 		if strings.Contains(ctype, "html") {
 			data = injectBridge(data)
 			if csp := cspValue(a.cfg.Security.CSP); csp != "" {
-				w.Header().Set("Content-Security-Policy", csp)
+				w.Header().Set("Content-Security-Policy", policyFor(csp, data))
 			}
 		}
 		w.Header().Set("Content-Type", ctype)

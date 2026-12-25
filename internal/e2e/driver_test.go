@@ -21,6 +21,22 @@ func TestPageLoadsOverTheCustomScheme(t *testing.T) {
 	}
 }
 
+func TestAScriptAddedAtRunTimeIsRefusedByAHashedPolicy(t *testing.T) {
+	harness(t)
+	got := askString(t, `new Promise(function(res){
+		window.__injected = "";
+		var s = document.createElement("script");
+		s.textContent = "window.__injected += 'script '";
+		document.body.appendChild(s);
+		var d = document.createElement("div");
+		d.innerHTML = "<img src='/missing.png' onerror=\"window.__injected += 'handler '\">";
+		document.body.appendChild(d);
+		setTimeout(function(){ s.remove(); d.remove(); res("ran: " + window.__injected) }, 500)})`)
+	if got != "ran: " {
+		t.Fatalf("content added to the page %s", got)
+	}
+}
+
 // The first document can arrive through a navigation the driver special-cases;
 // only a fetch proves the scheme answers ordinary requests too.
 func TestSchemeAnswersLaterRequests(t *testing.T) {

@@ -1,10 +1,14 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/tradalab/scorix/config"
 	"github.com/tradalab/scorix/webview"
@@ -59,6 +63,49 @@ func TestWithCSPLeavesNonHTMLAlone(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "console.log(1)" {
 		t.Fatalf("JS body changed: %q", body)
+	}
+}
+
+func hashOf(script string) string {
+	sum := sha256.Sum256([]byte(script))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}
+
+func TestAHashedPolicyNamesEveryScriptWrittenInThePageAndNoOther(t *testing.T) {
+	page := "<!doctype html><html><head><SCRIPT>one()</SCRIPT><script src=\"/a.js\"></script>" +
+		"<!-- <script>commented()</script> --></head><body>text<script type=\"module\">if (a < b && c) { two(\"&amp;\") }\r\n</script><script>one()</script></body></html>"
+	for _, csp := range []string{"hashed", "script-src 'self' 'hashed'; img-src 'self'"} {
+		resp := newCSPApp(t, csp).withCSP(respWith("text/html", page))(&webview.Request{})
+		got := resp.Header.Get("Content-Security-Policy")
+		want := "script-src 'self' " + hashOf("one()") + " " + hashOf("if (a < b && c) { two(\"&amp;\") }\n") + ";"
+		if !strings.Contains(got, want) {
+			t.Fatalf("%s: %q, want %q", csp, got, want)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if !strings.Contains(string(body), `content="`+got+`"`) {
+			t.Fatalf("%s: the meta policy is not the header's: %s", csp, body)
+		}
+	}
+}
+
+func TestAHashedPolicyOfAPageWithNoInlineScriptAllowsNone(t *testing.T) {
+	resp := newCSPApp(t, "hashed").withCSP(respWith("text/html", `<script type="module" src="/a.js"></script>`))(&webview.Request{})
+	got := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(got, "script-src 'self' ;") || strings.Contains(got, "hashed") {
+		t.Fatalf("policy = %q", got)
+	}
+}
+
+func TestAHashedPolicyInWebModeAdmitsTheInjectedBridge(t *testing.T) {
+	a := newCSPApp(t, "hashed")
+	rec := httptest.NewRecorder()
+	a.assetHandler(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body><script>own()</script></body></html>")}}).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/", nil))
+	got := rec.Header().Get("Content-Security-Policy")
+	for name, script := range map[string]string{"the bridge": strings.ReplaceAll(bridgeJS, "\r\n", "\n"), "the page's own": "own()"} {
+		if !strings.Contains(got, hashOf(script)) {
+			t.Errorf("%s script is refused by %q (status %d)", name, got, rec.Code)
+		}
 	}
 }
 
