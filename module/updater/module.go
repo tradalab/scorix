@@ -547,6 +547,14 @@ func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool, mark
 	if out, derr := exec.CommandContext(ctx, "ditto", newApp, staged).CombinedOutput(); derr != nil {
 		return fmt.Errorf("copy new app: %w (%s)", derr, strings.TrimSpace(string(out)))
 	}
+	// Checked on the staged copy - what is about to be installed - not on the
+	// image it came from. The download never carried a quarantine flag (Go's
+	// HTTP client does not set one), so Gatekeeper will not look again; this
+	// check is the only one between the archive and /Applications.
+	if err := checkMacUpdateSignature(ctx, appPath, staged); err != nil {
+		_ = os.RemoveAll(staged)
+		return fmt.Errorf("refusing the update: %w", err)
+	}
 
 	backup := appPath + ".old"
 	_ = os.RemoveAll(backup)
