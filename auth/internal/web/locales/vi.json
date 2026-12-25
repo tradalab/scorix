@@ -33,7 +33,7 @@
   "too_short": "Mật khẩu quá ngắn: cần ít nhất {min} ký tự.",
   "too_long": "Mật khẩu quá dài: tối đa {max} ký tự.",
   "common": "Mật khẩu này thuộc nhóm mật khẩu phổ biến nhất. Vui lòng chọn mật khẩu khác.",
-  "personal": "Mật khẩu không được trùng với tên đăng nhập.",
+  "personal": "Mật khẩu không được chỉ ghép từ tên, email của bạn hay tên ứng dụng này.",
   "login_required": "Vui lòng nhập tên đăng nhập.",
   "login_taken": "Tên đăng nhập này đã có người dùng.",
   "setup_intro": "Liên kết này chỉ dùng được một lần, trong vòng 30 phút kể từ khi ứng dụng khởi động.",

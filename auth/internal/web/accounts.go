@@ -250,7 +250,7 @@ func (a *Accounts) CheckPassword(ctx context.Context, pw string, u identity.User
 	if err != nil {
 		return err
 	}
-	if err := password.Check(pw, p, u.Login, u.Email); err != nil {
+	if err := password.Check(pw, p, u.Login, u.Email, u.Name); err != nil {
 		return err
 	}
 	if a.Breaches == nil {

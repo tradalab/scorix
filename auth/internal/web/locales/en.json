@@ -33,7 +33,7 @@
   "too_short": "The password is too short: use at least {min} characters.",
   "too_long": "The password is too long: use at most {max} characters.",
   "common": "This password is one of the most common ones. Please choose another.",
-  "personal": "The password must not be your user name.",
+  "personal": "The password must not be made only of your names, your email or the name of this app.",
   "login_required": "Enter a user name.",
   "login_taken": "This user name is taken.",
   "setup_intro": "This link works once, and only for 30 minutes after the app started.",

@@ -66,6 +66,9 @@ type WebAuth struct {
 	// PasswordMin is the shortest password of a user with no second factor, at least 15;
 	// PasswordMinMFA that of one with a second factor, at least 8. 0 keeps the floor.
 	PasswordMin, PasswordMinMFA int
+	// PasswordWords are names, as of the organization and its products, that a password may not
+	// be made of; the app's title and service always count. SCORIX_WEB_PASSWORD_WORDS fills it.
+	PasswordWords []string
 	// MFASessionIdle and MFASessionAbsolute cap a session signed in with a second factor;
 	// 0 keeps SessionIdle and SessionAbsolute.
 	MFASessionIdle, MFASessionAbsolute time.Duration
@@ -223,6 +226,7 @@ func webAuthFrom(getenv func(string) string, environ []string) (WebAuth, error) 
 			}
 		}
 	}
+	c.PasswordWords = commaList(getenv("SCORIX_WEB_PASSWORD_WORDS"))
 	return c, c.validate()
 }
 

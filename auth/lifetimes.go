@@ -43,6 +43,10 @@ func (a *appAuth) webLifetimes(c WebAuth) web.Lifetimes {
 func (a *appAuth) accountOptions(c WebAuth) web.Options {
 	return web.Options{
 		AdminRole: a.firstAdminRole(), Guard: a.guard, Lifetimes: a.webLifetimes(c),
-		SingleFactorMin: c.PasswordMin, Policy: password.Policy{Min: c.PasswordMinMFA}, TempPasswordTTL: c.TempPasswordTTL,
+		SingleFactorMin: c.PasswordMin, Policy: password.Policy{Min: c.PasswordMinMFA, Words: a.passwordWords(c)}, TempPasswordTTL: c.TempPasswordTTL,
 	}
+}
+
+func (a *appAuth) passwordWords(c WebAuth) []string {
+	return append([]string{a.host.Title, a.host.Service, a.opts.Pages.Title}, c.PasswordWords...)
 }

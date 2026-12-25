@@ -67,3 +67,18 @@ func TestTheCommonListCarriesItsLicense(t *testing.T) {
 		t.Fatalf("CommonNotice = %q", password.CommonNotice)
 	}
 }
+
+func TestAPasswordMadeOnlyOfContextWordsIsRefused(t *testing.T) {
+	p := password.Policy{Words: []string{"Redis Hub", "redishub", "Tradalab", "vi"}}
+	personal := []string{"ana.tran", "ana@example.com", "Ana Trần"}
+	for _, pw := range []string{"redishub-redishub", "RedisHub2026!2026", "tradalab_ana_2026", "HubRedis__0000001", "Ana.Trần.Ana.Trần", "ana@example.com1"} {
+		if err := password.Check(pw, p, personal...); !errors.Is(err, password.ErrPersonal) {
+			t.Errorf("%q: %v, want ErrPersonal", pw, err)
+		}
+	}
+	for _, pw := range []string{"redishub is my favourite", "hub of quiet mornings", "vivivivivivivivi", "8361 5520 9917 4406"} {
+		if err := password.Check(pw, p, personal...); err != nil {
+			t.Errorf("%q: %v, want it accepted", pw, err)
+		}
+	}
+}

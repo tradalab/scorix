@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tradalab/scorix/app"
+	"github.com/tradalab/scorix/auth/identity/password"
 )
 
 func TestASignInOptionThatWouldNotHoldStopsTheStartNamingItsVariable(t *testing.T) {
@@ -49,5 +53,24 @@ func TestTwoProvidersWithoutADirectoryAreRefusedSinceTheirUsersCouldShareAName(t
 	}
 	if err := (WebAuth{Providers: two[:1]}).validate(); err != nil {
 		t.Errorf("one provider: %v", err)
+	}
+}
+
+func TestAPasswordMadeOfTheAppsOrTheOrganizationsNamesIsRefused(t *testing.T) {
+	c, err := webAuthFrom(func(k string) string {
+		return map[string]string{"SCORIX_WEB_LOCAL": "1", "SCORIX_WEB_PASSWORD_WORDS": "Tradalab, Ha Noi"}[k]
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &appAuth{host: app.AuthHost{Title: "Redis Hub", Service: "redishub"}}
+	policy := a.accountOptions(c).Policy
+	for _, pw := range []string{"RedisHub-RedisHub-1", "tradalab hanoi 2026"} {
+		if err := password.Check(pw, policy); !errors.Is(err, password.ErrPersonal) {
+			t.Errorf("%q: %v, want it refused", pw, err)
+		}
+	}
+	if err := password.Check(strongPassword, policy); err != nil {
+		t.Errorf("a passphrase of other words: %v", err)
 	}
 }
