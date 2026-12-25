@@ -541,19 +541,21 @@ func runInstallerDarwin(ctx context.Context, dmgPath string, relaunch bool, mark
 		return err
 	}
 
+	// The download never carried a quarantine flag (Go's HTTP client does not
+	// set one), so Gatekeeper will not look at the new app; this check is the
+	// only one between the archive and /Applications. It reads the bundle on
+	// the read-only image, which still ends in .app - the staged copy below does
+	// not, and codesign does not treat it as a bundle - and ditto copies it
+	// signature and all.
+	if err := checkMacUpdateSignature(ctx, appPath, newApp); err != nil {
+		return fmt.Errorf("refusing the update: %w", err)
+	}
+
 	staged := appPath + ".new"
 	_ = os.RemoveAll(staged)
 	// `ditto` preserves bundle symlinks, code-signing and resource forks.
 	if out, derr := exec.CommandContext(ctx, "ditto", newApp, staged).CombinedOutput(); derr != nil {
 		return fmt.Errorf("copy new app: %w (%s)", derr, strings.TrimSpace(string(out)))
-	}
-	// Checked on the staged copy - what is about to be installed - not on the
-	// image it came from. The download never carried a quarantine flag (Go's
-	// HTTP client does not set one), so Gatekeeper will not look again; this
-	// check is the only one between the archive and /Applications.
-	if err := checkMacUpdateSignature(ctx, appPath, staged); err != nil {
-		_ = os.RemoveAll(staged)
-		return fmt.Errorf("refusing the update: %w", err)
 	}
 
 	backup := appPath + ".old"
