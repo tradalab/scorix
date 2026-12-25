@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -32,6 +33,9 @@ var packageCmd = &cobra.Command{
 
 func init() {
 	jsonCommand(packageCmd, func(cmd *cobra.Command, out io.Writer) error {
+		if packageExpect != "" && packageVerifyOnly == "" {
+			return fmt.Errorf("--expect goes with --verify-only")
+		}
 		if packageVerifyOnly != "" {
 			res, err := runner.VerifyMacArtifact(cmd.Context(), packageVerifyOnly, packageExpect)
 			if out != nil {
