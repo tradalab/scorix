@@ -216,23 +216,37 @@ jobs:
                 Sort-Object FullName | Select-Object -Last 1
           Split-Path $st.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Import Developer ID certificate
+      # A Developer ID (notarized) or a self-signed certificate from
+      # `scorix keygen macos-cert`. With neither, scorix signs the bundle ad-hoc.
+      - name: Import macOS signing certificate
         if: matrix.target == 'darwin'
         env:
           MACOS_CERT_P12_B64: ${{ secrets.MACOS_CERT_P12_B64 }}
           MACOS_CERT_PW: ${{ secrets.MACOS_CERT_PW }}
         run: |
+          set -euo pipefail
           if [ -z "$MACOS_CERT_P12_B64" ]; then
-            echo "No signing cert provided - package will produce an UNSIGNED .app (warning)."
+            echo "No signing certificate - the .app is signed ad-hoc: Gatekeeper asks once (Open Anyway), not notarized."
             exit 0
           fi
-          echo "$MACOS_CERT_P12_B64" | base64 --decode > /tmp/cert.p12
-          security create-keychain -p ci build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p ci build.keychain
-          security import /tmp/cert.p12 -k build.keychain -P "$MACOS_CERT_PW" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
-          rm -f /tmp/cert.p12
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          pass="$(openssl rand -hex 16)"
+          printf '%s' "$MACOS_CERT_P12_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PW" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          # A self-signed certificate is not a valid code signing identity until
+          # it is trusted for code signing; a Developer ID already is.
+          if ! security find-identity -v -p codesigning "$keychain" | grep -q '1 valid'; then
+            security find-certificate -a -p "$keychain" > "$RUNNER_TEMP/cert.pem"
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
+            rm -f "$RUNNER_TEMP/cert.pem"
+          fi
+          security find-identity -v -p codesigning "$keychain"
 
       - name: Install AppImage tooling + WebKitGTK runtime (no-CGO; the webview is dlopen'd at runtime)
         if: matrix.target == 'linux'
@@ -274,6 +288,19 @@ jobs:
             [ -n "$CERT_PW_ENV" ] && export "$CERT_PW_ENV=$WIN_CERT_PW"
           fi
           scorix package -d . --os ${{ matrix.target }} --arch ${{ matrix.arch }} ${{ matrix.format && format('--target {0}', matrix.format) || '' }}
+
+      # Re-check the shipped image as a user's Mac will read it. Older CLIs
+      # (scorix-version before v0.48.0) have no --verify-only.
+      - name: Verify the macOS signature
+        if: matrix.target == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! scorix package --help | grep -q -- --verify-only; then
+            echo "scorix ${{ inputs.scorix-version }} has no --verify-only; skipped"
+            exit 0
+          fi
+          for dmg in artifacts/*.dmg; do scorix package --verify-only "$dmg"; done
 
       # No signing or checksums here: `scorix appcast` does both once, over every
       # platform, in the publish job.

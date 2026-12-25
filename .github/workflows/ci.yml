@@ -21,6 +21,10 @@ jobs:
           go-version-file: go.mod
       - name: go test
         shell: bash
+        env:
+          # A hosted runner is thrown away after the job, so the self-signed
+          # certificate test may use a temporary keychain and the admin trust store.
+          SCORIX_TEST_KEYCHAIN: ${{ runner.os == 'macOS' && '1' || '' }}
         run: |
           set -o pipefail
           go test ./... -count=1 2>&1 | tee test.log
