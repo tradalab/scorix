@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tradalab/scorix/internal/macsig"
 )
@@ -96,6 +97,12 @@ func TestAdhocSigningSealsWhatTheLinkerLeftOpen(t *testing.T) {
 	}
 }
 
+const alarmThenExec = `alarm 60; exec @ARGV or die "exec: $!"`
+
+func orAlarm(name string, args ...string) *exec.Cmd {
+	return exec.Command("perl", append([]string{"-e", alarmThenExec, name}, args...)...)
+}
+
 // keychainIdentity imports a fresh self-signed certificate into a throwaway
 // keychain, trusts it for code signing, and puts the keychain on the search
 // list for the test. It touches the user's keychain list and the admin trust
@@ -116,7 +123,7 @@ func keychainIdentity(t *testing.T) string {
 
 	run := func(name string, args ...string) string {
 		t.Helper()
-		b, err := exec.Command(name, args...).CombinedOutput()
+		b, err := orAlarm(name, args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, b)
 		}
@@ -125,7 +132,7 @@ func keychainIdentity(t *testing.T) string {
 	kc := filepath.Join(t.TempDir(), "scorix-test.keychain-db")
 	const kcpw = "scorix-test"
 	run("security", "create-keychain", "-p", kcpw, kc)
-	t.Cleanup(func() { _ = exec.Command("security", "delete-keychain", kc).Run() })
+	t.Cleanup(func() { _ = orAlarm("security", "delete-keychain", kc).Run() })
 	run("security", "set-keychain-settings", "-lut", "3600", kc)
 	run("security", "unlock-keychain", "-p", kcpw, kc)
 	run("security", "import", p12, "-k", kc, "-P", p12pw, "-T", "/usr/bin/codesign")
@@ -139,7 +146,7 @@ func keychainIdentity(t *testing.T) string {
 	}
 	run("security", append([]string{"list-keychains", "-d", "user", "-s", kc}, list...)...)
 	t.Cleanup(func() {
-		_ = exec.Command("security", append([]string{"list-keychains", "-d", "user", "-s"}, list...)...).Run()
+		_ = orAlarm("security", append([]string{"list-keychains", "-d", "user", "-s"}, list...)...).Run()
 	})
 
 	cert := filepath.Join(t.TempDir(), "cert.pem")
@@ -148,8 +155,10 @@ func keychainIdentity(t *testing.T) string {
 	if b, err := extract.CombinedOutput(); err != nil {
 		t.Fatalf("extract cert: %v\n%s", err, b)
 	}
-	run("sudo", "-n", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", "/Library/Keychains/System.keychain", cert)
-	t.Cleanup(func() { _ = exec.Command("sudo", "-n", "security", "remove-trusted-cert", "-d", cert).Run() })
+	run("sudo", "-n", "perl", "-e", alarmThenExec, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", "/Library/Keychains/System.keychain", cert)
+	t.Cleanup(func() {
+		_ = exec.Command("sudo", "-n", "perl", "-e", alarmThenExec, "security", "remove-trusted-cert", "-d", cert).Run()
+	})
 	return name
 }
 
@@ -158,7 +167,8 @@ func keychainIdentity(t *testing.T) string {
 // decision follows.
 func TestSelfSignedBuildsShareARequirement(t *testing.T) {
 	identity := keychainIdentity(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	bc := &BuildContext{Identifier: "com.example.hello"}
 	self := macSignPlan{Kind: macSignSelfSigned, Identity: identity, Runtime: true}
 
