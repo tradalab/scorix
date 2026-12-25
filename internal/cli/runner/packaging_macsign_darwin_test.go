@@ -49,7 +49,7 @@ func helloApp(t *testing.T) string {
 	}
 	build := exec.Command("go", "build", "-o", exe, "main.go")
 	build.Dir = src
-	build.Env = append(os.Environ(), "GO111MODULE=off", "CGO_ENABLED=0")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}

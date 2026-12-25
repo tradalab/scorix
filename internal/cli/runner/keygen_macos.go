@@ -124,9 +124,9 @@ func KeygenMacOSCert(ctx context.Context, opt KeygenMacOSCertOptions) (*KeygenMa
 
 // PrintKeygenMacOSCertNextSteps says what the CLI cannot do for the user.
 func PrintKeygenMacOSCertNextSteps(w io.Writer, res *KeygenMacOSCertResult) {
-	where := "printed above as MACOS_CERT_P12_B64"
+	where, deleteHint := "printed above as MACOS_CERT_P12_B64", ", then clear the terminal"
 	if res.P12 != "stdout" {
-		where = "in " + res.P12 + " (base64 it for the secret)"
+		where, deleteHint = "in "+res.P12+" (base64 it for the secret)", ", then delete the file"
 	}
 	fmt.Fprintf(w, `==> self-signed code signing certificate %q
     SHA-1 %s, valid until %s
@@ -136,10 +136,10 @@ The certificate is %s; its password is printed above as MACOS_CERT_PW.
        MACOS_CERT_P12_B64, MACOS_CERT_PW, and MACOS_SIGN_IDENTITY=%s
   2. in scorix.yaml set package.sign.macos.mode: self-signed and identity_env:
      MACOS_SIGN_IDENTITY (auto with enabled: true reads such a name the same way)
-  3. keep a copy in the team's password manager, then delete the file
+  3. keep a copy in the team's password manager%s
 Every build signed with it counts as the same app; a new certificate makes the next
 update ask for permissions again, and the updater refuses it over the old one.
-`, res.Identity, res.SHA1, res.NotAfter.Format("2006-01-02"), where, res.Identity)
+`, res.Identity, res.SHA1, res.NotAfter.Format("2006-01-02"), where, res.Identity, deleteHint)
 }
 
 func selfSignedCodeSigningCert(name string, years int) (*rsa.PrivateKey, []byte, error) {
