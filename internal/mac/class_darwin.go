@@ -84,15 +84,6 @@ func IsKind(obj objc.ID, className string) bool {
 	return Send[uint64](obj, Sel("isKindOfClass:"), c)&1 == 1
 }
 
-// Responds reports whether obj answers sel: the check before calling an API a
-// given macOS release may not have.
-func Responds(obj objc.ID, name string) bool {
-	if obj == 0 {
-		return false
-	}
-	return Send[uint64](obj, Sel("respondsToSelector:"), Sel(name))&1 == 1
-}
-
 // ValidUTF8 is what NSString receives: stringWithUTF8String: answers nil for
 // invalid UTF-8 (a title cut mid-character by byte slicing), and that nil then
 // raises inside setTitle: or initWithTitle:action:keyEquivalent:.

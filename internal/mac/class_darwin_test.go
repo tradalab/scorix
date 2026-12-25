@@ -69,14 +69,11 @@ func TestNSStringNeverAnswersNil(t *testing.T) {
 	}
 }
 
-func TestIsKindAndResponds(t *testing.T) {
+func TestIsKind(t *testing.T) {
 	mustInit(t)
 	s := NSString("x")
 	if !IsKind(s, "NSString") || IsKind(s, "NSNumber") || IsKind(0, "NSString") {
 		t.Fatal("IsKind")
-	}
-	if !Responds(s, "length") || Responds(s, "scorixNoSuchSelector") {
-		t.Fatal("Responds")
 	}
 }
 
