@@ -240,13 +240,18 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/cert.p12"
           # A self-signed certificate is not a valid code signing identity until
-          # it is trusted for code signing; a Developer ID already is.
-          if ! security find-identity -v -p codesigning "$keychain" | grep -q '1 valid'; then
-            security find-certificate -a -p "$keychain" > "$RUNNER_TEMP/cert.pem"
+          # it is trusted for code signing. Only one whose issuer is itself is
+          # trusted here: a Developer ID that fails to validate lacks Apple's
+          # intermediate, and trusting the leaf would hide that.
+          valid() { security find-identity -v -p codesigning "$keychain" > "$RUNNER_TEMP/ids"; grep -q '[1-9][0-9]* valid' "$RUNNER_TEMP/ids"; }
+          security find-certificate -a -p "$keychain" > "$RUNNER_TEMP/cert.pem"
+          if ! valid &&
+             [ "$(openssl x509 -in "$RUNNER_TEMP/cert.pem" -noout -subject | sed 's/^subject=//')" = \
+               "$(openssl x509 -in "$RUNNER_TEMP/cert.pem" -noout -issuer | sed 's/^issuer=//')" ]; then
             sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/cert.pem"
-            rm -f "$RUNNER_TEMP/cert.pem"
           fi
-          security find-identity -v -p codesigning "$keychain"
+          rm -f "$RUNNER_TEMP/cert.pem"
+          valid || { echo "::error::the certificate in MACOS_CERT_P12_B64 is not a valid code signing identity"; exit 1; }
 
       - name: Install AppImage tooling + WebKitGTK runtime (no-CGO; the webview is dlopen'd at runtime)
         if: matrix.target == 'linux'
