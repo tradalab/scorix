@@ -573,6 +573,9 @@ func (a *App) removeSender(id int) {
 // Run opens the main native window and blocks on the event loop until the last
 // window closes or Quit is called. Additional windows: OpenWindow.
 func (a *App) Run() error {
+	if err := a.refuseUnopenableLock(); err != nil {
+		return err
+	}
 	if a.cfg.App.SingleInstance {
 		lock, err := singleinstance.Acquire(a.opts.Identifier, func(args []string) {
 			a.Show()

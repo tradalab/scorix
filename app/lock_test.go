@@ -192,3 +192,16 @@ func TestTheShellHearsTheAppLockedWhenItGoesIdleWithoutAnotherCall(t *testing.T)
 		}
 	}
 }
+
+func TestAWindowThatNothingCouldUnlockDoesNotStart(t *testing.T) {
+	withHeadlessDriver(t)
+	a, _ := ruledApp(t, Options{Security: &config.SandboxConfig{Lock: &config.LockConfig{}}})
+	if err := a.Run(); err == nil || !strings.Contains(err.Error(), "Options.Verify") {
+		t.Fatalf("security.lock without Options.Verify on a desktop: %v", err)
+	}
+	p := &presence{}
+	b, _ := ruledApp(t, Options{Security: &config.SandboxConfig{Lock: &config.LockConfig{}}, Verify: p.verify})
+	if err := b.refuseUnopenableLock(); err != nil {
+		t.Fatalf("with Options.Verify: %v", err)
+	}
+}

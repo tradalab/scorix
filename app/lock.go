@@ -12,6 +12,7 @@ import (
 	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/internal/hostapi"
 	"github.com/tradalab/scorix/internal/ipc"
+	"github.com/tradalab/scorix/internal/nativecall"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/native"
 	"github.com/tradalab/scorix/window"
@@ -136,6 +137,13 @@ func (a *App) registerLock() error {
 	a.Rule("sys:auth:stepUp", kernel.Rule{Agent: kernel.AgentDeny})
 	a.Rule("sys:auth:unlock", kernel.Rule{Agent: kernel.AgentDeny})
 	return nil
+}
+
+func (a *App) refuseUnopenableLock() error {
+	if a.cfg.Security.Lock == nil || a.opts.Verify != nil || nativecall.Installed() {
+		return nil
+	}
+	return errors.New("app: security.lock is set but nothing on this platform can unlock it, so the window would stay locked; set app.Options.Verify, or leave security.lock out of this build")
 }
 
 func (a *App) verify(ctx context.Context, reason string, allowPIN bool) error {

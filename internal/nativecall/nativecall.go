@@ -39,6 +39,12 @@ func Install(sendCall, sendCancel func([]byte)) {
 	mu.Unlock()
 }
 
+func Installed() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return send != nil
+}
+
 func Call(ctx context.Context, plugin, method string, args json.RawMessage) (Reply, error) {
 	mu.Lock()
 	if send == nil {
