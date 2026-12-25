@@ -93,12 +93,14 @@ func doctorChecks(ctx context.Context, res *DoctorResult) error {
 		soft = append(soft,
 			tool{"linuxdeploy", "Linux AppImage packaging (scorix package)"},
 			tool{"gpg", "Linux AppImage signing and the apt repository (optional; package.sign.linux, package.linux.apt)"},
+			tool{"rcodesign", "ad-hoc signing a macOS bundle packaged on Linux (optional; https://github.com/indygreg/apple-platform-rs)"},
 		)
 	case "darwin":
 		soft = append(soft,
 			tool{"lipo", "macOS universal binaries (scorix package --arch universal)"},
 			tool{"hdiutil", "macOS .dmg packaging (scorix package)"},
-			tool{"codesign", "macOS code signing (optional; package.sign.macos)"},
+			tool{"codesign", "macOS code signing - every bundle is signed, ad-hoc without a certificate (package.sign.macos)"},
+			tool{"spctl", "Gatekeeper check of a notarized build (scorix package --verify-only)"},
 			tool{"xcrun", "macOS notarization (optional; notarytool/stapler)"},
 		)
 	}

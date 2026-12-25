@@ -130,7 +130,7 @@ func builtinTools(s *Server) []tool {
 				"format":        strProp("installer format; defaults to what the manifest declares"),
 				"tags":          listProp("extra build tags"),
 				"skip_frontend": boolProp("reuse the shell already built into the project"),
-				"skip_sign":     boolProp("skip code signing"),
+				"skip_sign":     boolProp("skip certificate signing and notarization (macOS bundles are still signed ad-hoc)"),
 			}),
 			run: func(ctx context.Context, a args, out io.Writer) error {
 				return runner.Package(ctx, runner.PackageOptions{

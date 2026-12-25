@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/tradalab/scorix/internal/cli/template"
 )
@@ -19,6 +20,13 @@ type darwinPackager struct{}
 func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, error) {
 	if bc.Format != "" && bc.Format != "dmg" && bc.Format != "app" {
 		return "", fmt.Errorf("darwin: unsupported format %q (use \"dmg\" or \"app\")", bc.Format)
+	}
+
+	// Before any work: a sign.macos block that cannot be honoured should fail
+	// the build now, not after the bundle is assembled.
+	plan, err := bc.resolveMacSign()
+	if err != nil {
+		return "", err
 	}
 
 	binary := filepath.Join(bc.TempDir, bc.BinaryName) // built by the caller (handles universal)
@@ -99,8 +107,11 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 		return "", err
 	}
 
-	// Code-sign the assembled bundle (deep) before wrapping it.
-	if err := codesignMac(ctx, bc, appBundle, true); err != nil {
+	// Sign the assembled bundle, then prove the signature holds, before wrapping it.
+	if err := signMacBundle(ctx, bc, plan, appBundle); err != nil {
+		return "", err
+	}
+	if err := verifyMacBundle(ctx, bc, plan, appBundle); err != nil {
 		return "", err
 	}
 
@@ -112,6 +123,7 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 	dmg := filepath.Join(bc.ArtifactDir, fmt.Sprintf("%s-%s-macos-%s.dmg", bc.ProductName, bc.Version, bc.Arch))
 	_ = os.Remove(dmg)
 
+	volume := dmgVolumeName(bc)
 	created := false
 	if hdiutil, err := exec.LookPath("hdiutil"); err == nil {
 		folder, restore, err := stageDMGFolder(appBundle)
@@ -119,13 +131,13 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 			return "", err
 		}
 		cmd := exec.CommandContext(ctx, hdiutil, "create",
-			"-volname", bc.ProductName,
+			"-volname", volume,
 			"-srcfolder", folder,
 			"-ov", "-format", "UDZO",
 			dmg)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		fmt.Printf("==> hdiutil create -volname %s -srcfolder %s -ov -format UDZO %s\n", bc.ProductName, folder, dmg)
+		fmt.Printf("==> hdiutil create -volname %q -srcfolder %s -ov -format UDZO %s\n", volume, folder, dmg)
 		// Both errors matter: a failed hdiutil whose restore also failed has
 		// left the bundle inside the stage folder, and saying only "hdiutil
 		// failed" sends the reader looking for the app in the wrong place.
@@ -138,15 +150,15 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 		created = true
 	} else if dmgbuild, err := exec.LookPath("dmgbuild"); err == nil {
 		settings := filepath.Join(bc.Root, ".scorix", "dmg_settings.py")
-		content := fmt.Sprintf("volume_name = %q\nfiles = [%q]\nsymlinks = {'Applications': '/Applications'}\n", bc.ProductName, appBundle)
+		content := fmt.Sprintf("volume_name = %q\nfiles = [%q]\nsymlinks = {'Applications': '/Applications'}\n", volume, appBundle)
 		if err := os.WriteFile(settings, []byte(content), 0o644); err != nil {
 			return "", err
 		}
-		cmd := exec.CommandContext(ctx, dmgbuild, "-s", settings, bc.ProductName, dmg)
+		cmd := exec.CommandContext(ctx, dmgbuild, "-s", settings, volume, dmg)
 		cmd.Dir = bc.Root
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		fmt.Printf("==> dmgbuild -s %s %s %s\n", settings, bc.ProductName, dmg)
+		fmt.Printf("==> dmgbuild -s %s %q %s\n", settings, volume, dmg)
 		if err := cmd.Run(); err != nil {
 			return "", fmt.Errorf("dmgbuild: %w", err)
 		}
@@ -156,14 +168,28 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 		return "", fmt.Errorf("no DMG tool found (need hdiutil on macOS, or dmgbuild). The app bundle is ready at %s - re-run with --target app to keep just the bundle", appBundle)
 	}
 
-	// Sign the disk image, then notarize + staple it (no-ops if not configured).
-	if err := codesignMac(ctx, bc, dmg, false); err != nil {
+	// Sign the disk image, then notarize + staple it (Developer ID only).
+	if err := signMacFile(ctx, plan, dmg); err != nil {
 		return "", err
 	}
-	if err := notarizeMac(ctx, bc, dmg); err != nil {
+	if err := notarizeMac(ctx, bc, plan, dmg); err != nil {
 		return "", err
+	}
+	switch {
+	case plan.Notarize:
+		if err := verifyGatekeeper(ctx, appBundle, dmg); err != nil {
+			return "", fmt.Errorf("gatekeeper rejects the notarized build: %w", err)
+		}
+	case plan.Kind == macSignDeveloperID:
+		fmt.Println("==> warning: Developer ID signed but not notarized - Gatekeeper blocks it on other Macs; set sign.macos.notarize")
 	}
 	return dmg, nil
+}
+
+// dmgVolumeName carries the version: two images of one app mounted side by
+// side were both "<app>", and a copy script picked the wrong one.
+func dmgVolumeName(bc *BuildContext) string {
+	return strings.TrimSpace(bc.ProductName + " " + bc.Version)
 }
 
 // stageDMGFolder lays out what the disk image shows: the app and, beside it, an

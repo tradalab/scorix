@@ -188,3 +188,12 @@ func TestTheDMGFolderOffersAnApplicationsShortcut(t *testing.T) {
 		t.Fatalf("the staging folder was left behind: %v", err)
 	}
 }
+
+func TestTheDMGVolumeNamesTheVersion(t *testing.T) {
+	if got := dmgVolumeName(&BuildContext{ProductName: "tendon", Version: "0.4.16-dev"}); got != "tendon 0.4.16-dev" {
+		t.Fatalf("volume = %q", got)
+	}
+	if got := dmgVolumeName(&BuildContext{ProductName: "tendon"}); got != "tendon" {
+		t.Fatalf("no version leaves no trailing space, got %q", got)
+	}
+}

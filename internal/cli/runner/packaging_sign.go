@@ -30,11 +30,17 @@ type WindowsSign struct {
 }
 
 type MacOSSign struct {
-	Enabled            bool   `yaml:"enabled"`
-	Identity           string `yaml:"identity"`     // "Developer ID Application: Name (TEAMID)"
-	IdentityEnv        string `yaml:"identity_env"` // or via env
-	Entitlements       string `yaml:"entitlements"` // path to entitlements.plist
-	Notarize           bool   `yaml:"notarize"`
+	Enabled bool `yaml:"enabled"`
+	// Mode picks how the bundle is signed: auto (default) | developer-id |
+	// self-signed | adhoc | off. See resolveMacSign.
+	Mode string `yaml:"mode"`
+	// Fallback is what auto does with no identity: adhoc (default) | error.
+	Fallback           string `yaml:"fallback"`
+	Identity           string `yaml:"identity"`             // "Developer ID Application: Name (TEAMID)", a self-signed name, or a SHA-1
+	IdentityEnv        string `yaml:"identity_env"`         // or via env
+	Entitlements       string `yaml:"entitlements"`         // path to entitlements.plist
+	HardenedRuntime    *bool  `yaml:"hardened_runtime"`     // default: on with an identity, off for adhoc
+	Notarize           bool   `yaml:"notarize"`             // developer-id only
 	KeychainProfileEnv string `yaml:"keychain_profile_env"` // notarytool --keychain-profile (preferred)
 	AppleIDEnv         string `yaml:"apple_id_env"`
 	TeamIDEnv          string `yaml:"team_id_env"`
@@ -72,20 +78,6 @@ func (bc *BuildContext) winSign() *WindowsSign {
 		return nil
 	}
 	return w
-}
-
-func (bc *BuildContext) macSign() *MacOSSign {
-	if bc.SkipSign || bc.pkg.Sign == nil {
-		return nil
-	}
-	m := bc.pkg.Sign.MacOS
-	if m == nil || !(m.Enabled || bc.ForceSign) {
-		return nil
-	}
-	if bc.gracefulSkip("macos", firstNonEmpty(m.Identity, envVal(m.IdentityEnv)) != "") {
-		return nil
-	}
-	return m
 }
 
 func (bc *BuildContext) linuxSign() *LinuxSign {
@@ -166,55 +158,6 @@ func signWindows(ctx context.Context, bc *BuildContext, file string) error {
 	default:
 		return fmt.Errorf("unknown windows sign tool %q (use signtool or osslsigncode)", tool)
 	}
-}
-
-// codesignMac signs a macOS .app bundle or file with the configured Developer
-// ID. No-op when signing is disabled/skipped.
-func codesignMac(ctx context.Context, bc *BuildContext, path string, deep bool) error {
-	cfg := bc.macSign()
-	if cfg == nil {
-		return nil
-	}
-	identity := firstNonEmpty(cfg.Identity, envVal(cfg.IdentityEnv))
-	if identity == "" {
-		return fmt.Errorf("macos signing enabled but no identity (set sign.macos.identity or identity_env)")
-	}
-	args := []string{"--force", "--options", "runtime", "--timestamp"}
-	if deep {
-		args = append(args, "--deep")
-	}
-	if cfg.Entitlements != "" {
-		ent := cfg.Entitlements
-		if !filepath.IsAbs(ent) {
-			ent = filepath.Join(bc.Root, ent)
-		}
-		args = append(args, "--entitlements", ent)
-	}
-	args = append(args, "--sign", identity, path)
-	return runTool(ctx, bc, "codesign", args, "==> codesign: "+filepath.Base(path))
-}
-
-// notarizeMac submits a file to Apple notarytool, waits, and staples the ticket.
-// No-op when signing/notarization is disabled.
-func notarizeMac(ctx context.Context, bc *BuildContext, file string) error {
-	cfg := bc.macSign()
-	if cfg == nil || !cfg.Notarize {
-		return nil
-	}
-	args := []string{"notarytool", "submit", file, "--wait"}
-	if prof := envVal(cfg.KeychainProfileEnv); prof != "" {
-		args = append(args, "--keychain-profile", prof)
-	} else {
-		id, team, pw := envVal(cfg.AppleIDEnv), envVal(cfg.TeamIDEnv), envVal(cfg.PasswordEnv)
-		if id == "" || team == "" || pw == "" {
-			return fmt.Errorf("macos notarize: set keychain_profile_env, or apple_id_env + team_id_env + password_env")
-		}
-		args = append(args, "--apple-id", id, "--team-id", team, "--password", pw)
-	}
-	if err := runTool(ctx, bc, "xcrun", args, "==> notarytool submit: "+filepath.Base(file)); err != nil {
-		return err
-	}
-	return runTool(ctx, bc, "xcrun", []string{"stapler", "staple", file}, "==> stapler staple: "+filepath.Base(file))
 }
 
 // signLinux writes a GPG detached signature (<file>.sig) next to the artifact.
