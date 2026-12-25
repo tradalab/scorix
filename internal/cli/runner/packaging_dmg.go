@@ -113,16 +113,24 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 
 	created := false
 	if hdiutil, err := exec.LookPath("hdiutil"); err == nil {
+		folder, restore, err := stageDMGFolder(appBundle)
+		if err != nil {
+			return "", err
+		}
 		cmd := exec.CommandContext(ctx, hdiutil, "create",
 			"-volname", bc.ProductName,
-			"-srcfolder", appBundle,
+			"-srcfolder", folder,
 			"-ov", "-format", "UDZO",
 			dmg)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
-		fmt.Printf("==> hdiutil create -volname %s -srcfolder %s -ov -format UDZO %s\n", bc.ProductName, appBundle, dmg)
-		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("hdiutil: %w", err)
+		fmt.Printf("==> hdiutil create -volname %s -srcfolder %s -ov -format UDZO %s\n", bc.ProductName, folder, dmg)
+		runErr := cmd.Run()
+		if err := restore(); err != nil && runErr == nil {
+			runErr = err
+		}
+		if runErr != nil {
+			return "", fmt.Errorf("hdiutil: %w", runErr)
 		}
 		created = true
 	} else if dmgbuild, err := exec.LookPath("dmgbuild"); err == nil {
@@ -153,6 +161,39 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 		return "", err
 	}
 	return dmg, nil
+}
+
+// stageDMGFolder lays out what the disk image shows: the app and, beside it, an
+// Applications shortcut to drag it onto. Handing hdiutil the .app itself made a
+// volume holding only the app, so the drag-to-install every Mac user expects
+// had nowhere to go. dmgbuild gets the same shortcut from its settings.
+//
+// The bundle is moved, not copied - it can be large and is already signed - and
+// restore puts it back where the rest of the packager expects it.
+func stageDMGFolder(appBundle string) (folder string, restore func() error, err error) {
+	folder = appBundle + ".dmg-stage"
+	if err := os.RemoveAll(folder); err != nil {
+		return "", nil, err
+	}
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", nil, err
+	}
+	inside := filepath.Join(folder, filepath.Base(appBundle))
+	if err := os.Rename(appBundle, inside); err != nil {
+		_ = os.RemoveAll(folder)
+		return "", nil, err
+	}
+	restore = func() error {
+		if err := os.Rename(inside, appBundle); err != nil {
+			return fmt.Errorf("put %s back: %w", appBundle, err)
+		}
+		return os.RemoveAll(folder)
+	}
+	if err := os.Symlink("/Applications", filepath.Join(folder, "Applications")); err != nil {
+		_ = restore()
+		return "", nil, err
+	}
+	return folder, restore, nil
 }
 
 func scaffoldDarwinInstaller(bc *BuildContext) error {

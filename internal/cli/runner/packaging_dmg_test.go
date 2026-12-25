@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -154,5 +155,36 @@ func TestDarwinBundleRewritesAnAlreadyCompletePlist(t *testing.T) {
 	}
 	if strings.Contains(string(plist), "0.0.1") {
 		t.Errorf("the old version survived:\n%s", plist)
+	}
+}
+
+// The image must show an Applications shortcut beside the app, or there is
+// nothing to drag the app onto; and the bundle must be back in place after.
+func TestTheDMGFolderOffersAnApplicationsShortcut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symlink needs developer mode on Windows, and no dmg is built there")
+	}
+	app := filepath.Join(t.TempDir(), "Demo.app")
+	if err := os.MkdirAll(filepath.Join(app, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	folder, restore, err := stageDMGFolder(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(folder, "Demo.app", "Contents")); err != nil || !fi.IsDir() {
+		t.Fatalf("the app is not in the image folder: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(folder, "Applications")); err != nil || target != "/Applications" {
+		t.Fatalf("Applications shortcut = %q, %v", target, err)
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(app, "Contents")); err != nil {
+		t.Fatalf("the bundle did not come back: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("the staging folder was left behind: %v", err)
 	}
 }
