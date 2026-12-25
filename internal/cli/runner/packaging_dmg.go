@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -125,12 +126,14 @@ func (darwinPackager) Package(ctx context.Context, bc *BuildContext) (string, er
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		fmt.Printf("==> hdiutil create -volname %s -srcfolder %s -ov -format UDZO %s\n", bc.ProductName, folder, dmg)
-		runErr := cmd.Run()
-		if err := restore(); err != nil && runErr == nil {
-			runErr = err
+		// Both errors matter: a failed hdiutil whose restore also failed has
+		// left the bundle inside the stage folder, and saying only "hdiutil
+		// failed" sends the reader looking for the app in the wrong place.
+		if runErr := cmd.Run(); runErr != nil {
+			return "", errors.Join(fmt.Errorf("hdiutil: %w", runErr), restore())
 		}
-		if runErr != nil {
-			return "", fmt.Errorf("hdiutil: %w", runErr)
+		if err := restore(); err != nil {
+			return "", err
 		}
 		created = true
 	} else if dmgbuild, err := exec.LookPath("dmgbuild"); err == nil {
@@ -190,8 +193,7 @@ func stageDMGFolder(appBundle string) (folder string, restore func() error, err 
 		return os.RemoveAll(folder)
 	}
 	if err := os.Symlink("/Applications", filepath.Join(folder, "Applications")); err != nil {
-		_ = restore()
-		return "", nil, err
+		return "", nil, errors.Join(err, restore())
 	}
 	return folder, restore, nil
 }
