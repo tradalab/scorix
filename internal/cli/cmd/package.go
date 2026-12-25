@@ -16,6 +16,8 @@ var (
 	packageSkipFrontend bool
 	packageSkipSign     bool
 	packageSign         bool
+	packageVerifyOnly   string
+	packageExpect       string
 )
 
 var packageCmd = &cobra.Command{
@@ -30,6 +32,13 @@ var packageCmd = &cobra.Command{
 
 func init() {
 	jsonCommand(packageCmd, func(cmd *cobra.Command, out io.Writer) error {
+		if packageVerifyOnly != "" {
+			res, err := runner.VerifyMacArtifact(cmd.Context(), packageVerifyOnly, packageExpect)
+			if out != nil {
+				return runner.EmitJSON(out, "package verify", res, err)
+			}
+			return err
+		}
 		return runner.Package(cmd.Context(), runner.PackageOptions{
 			JSONOut:      out,
 			Dir:          packageDir,
@@ -49,6 +58,8 @@ func init() {
 	packageCmd.Flags().StringVar(&packageFormat, "target", "", "installer format (msi|nsis|dmg|appimage|deb); default per-OS")
 	packageCmd.Flags().StringSliceVar(&packageTags, "tags", nil, "extra go build tags")
 	packageCmd.Flags().BoolVar(&packageSkipFrontend, "skip-frontend", false, "reuse existing .scorix/dist instead of rebuilding the frontend")
-	packageCmd.Flags().BoolVar(&packageSkipSign, "skip-sign", false, "skip code signing / notarization even if configured")
+	packageCmd.Flags().BoolVar(&packageSkipSign, "skip-sign", false, "skip signing with a certificate and notarization; macOS bundles are still signed ad-hoc")
+	packageCmd.Flags().StringVar(&packageVerifyOnly, "verify-only", "", "check the signature of a built .app or .dmg instead of packaging (macOS)")
+	packageCmd.Flags().StringVar(&packageExpect, "expect", "", "with --verify-only: the signature it must carry (adhoc|self-signed|developer-id)")
 	packageCmd.Flags().BoolVar(&packageSign, "sign", false, "force code signing on (CI opt-in) even if package.sign.<os>.enabled is false; requires the cert env to be set")
 }
