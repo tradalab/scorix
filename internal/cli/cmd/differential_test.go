@@ -92,12 +92,27 @@ func callTool(t *testing.T, name string, args map[string]any) string {
 	return resp.Result.Content[0].Text
 }
 
+func dropSeconds(v any) {
+	switch v := v.(type) {
+	case map[string]any:
+		delete(v, "seconds")
+		for _, inner := range v {
+			dropSeconds(inner)
+		}
+	case []any:
+		for _, inner := range v {
+			dropSeconds(inner)
+		}
+	}
+}
+
 func canonical(t *testing.T, doc string) string {
 	t.Helper()
 	var v any
 	if err := json.Unmarshal([]byte(doc), &v); err != nil {
 		t.Fatalf("not an envelope: %v\n%s", err, doc)
 	}
+	dropSeconds(v)
 	b, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +140,7 @@ func TestEveryToolAnswersExactlyLikeItsCLICommand(t *testing.T) {
 			"scorix_generate", map[string]any{"kind": "model", "dir": dir, "check": true}},
 		{"test", []string{"test", "-d", dir}, "scorix_test", map[string]any{"dir": dir}},
 		{"lint", []string{"lint", "-d", dir}, "scorix_lint", map[string]any{"dir": dir}},
+		{"check", []string{"check", "-d", dir}, "scorix_check", map[string]any{"dir": dir}},
 		{"surface", []string{"surface", "-d", dir}, "scorix_surface", map[string]any{"dir": dir}},
 	}
 

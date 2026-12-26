@@ -70,6 +70,15 @@ func builtinTools(s *Server) []tool {
 			},
 		},
 		{
+			name:        "scorix_check",
+			timeout:     30 * time.Minute,
+			description: "Run every gate at once: validate, both drift checks, lint and tests. Call it before saying a change is done. steps[] names each gate; a failed one carries the diagnostics its own tool would, a passed one nothing.",
+			schema:      obj(map[string]any{"dir": dirProp(), "tags": listProp("extra build tags")}),
+			run: func(ctx context.Context, a args, out io.Writer) error {
+				return runner.CheckAll(ctx, runner.CheckAllOptions{JSONOut: out, Dir: a.str("dir", "."), Tags: a.strs("tags")})
+			},
+		},
+		{
 			name:        "scorix_build",
 			timeout:     30 * time.Minute,
 			description: "Build the app binary. A failure carries diagnostics[] with file, line and message, so there is no compiler output to parse.",

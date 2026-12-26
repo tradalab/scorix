@@ -46,6 +46,8 @@ type LintOptions struct {
 type LintResult struct {
 	Command  string            `json:"command"`
 	Findings []BuildDiagnostic `json:"findings,omitempty"`
+	// Uncompiled is true when the findings are compile errors, which vet stops at.
+	Uncompiled bool `json:"uncompiled,omitempty"`
 }
 
 // Exists so an agent never drops to a raw shell for the step it repeats most: the
@@ -213,6 +215,14 @@ func runLint(ctx context.Context, opt LintOptions, res *LintResult) error {
 		return &ExitError{Code: ExitFailed, Kind: "failed",
 			Err: fmt.Errorf("%d vet finding(s)", len(res.Findings))}
 	}
+	if runErr != nil {
+		res.Findings = compileErrors(stderr.String())
+	}
+	if len(res.Findings) > 0 {
+		res.Uncompiled = true
+		return &ExitError{Code: ExitFailed, Kind: "failed",
+			Err: fmt.Errorf("%d compile error(s)", len(res.Findings))}
+	}
 	if err := toolchainError(runErr, stderr.String()); err != nil {
 		return err
 	}
@@ -223,6 +233,22 @@ func runLint(ctx context.Context, opt LintOptions, res *LintResult) error {
 		}
 	}
 	return runScripts(ctx, root, check.lintScripts())
+}
+
+func compileErrors(stderr string) []BuildDiagnostic {
+	var found []BuildDiagnostic
+	pkg := ""
+	for line := range strings.Lines(stderr) {
+		line = strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(line, "# "); ok {
+			pkg = strings.Trim(name, "[]")
+			continue
+		}
+		if d := parseGoDiagnostic(pkg, strings.TrimPrefix(line, "vet: ")); strings.HasSuffix(d.File, ".go") {
+			found = append(found, d)
+		}
+	}
+	return found
 }
 
 // go vet -json writes a bare `{}` before the real document, so the values are
