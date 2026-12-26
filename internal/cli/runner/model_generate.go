@@ -271,7 +271,13 @@ func generateModel(ctx context.Context, opt GenerateModelOptions, res *GenerateR
 	if err != nil {
 		return fmt.Errorf("resolve schema dir relative to project root: %w", err)
 	}
-	schemaPkgImport := cfg.Name + "/" + filepath.ToSlash(relSchemaDir)
+	modPath := cfg.Name
+	if declared, err := readModulePath(filepath.Join(root, "go.mod")); err == nil {
+		modPath = declared
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	schemaPkgImport := modPath + "/" + filepath.ToSlash(relSchemaDir)
 
 	// An app with installs in the field declares model.migrations and gets goose
 	// wiring instead of a schema replay, which cannot add a column to a table
@@ -282,7 +288,7 @@ func generateModel(ctx context.Context, opt GenerateModelOptions, res *GenerateR
 		if err != nil {
 			return err
 		}
-		migrationsPkgName, migrationsPkgImport = name, cfg.Name+"/"+rel
+		migrationsPkgName, migrationsPkgImport = name, modPath+"/"+rel
 	}
 
 	for _, t := range tables {
@@ -316,7 +322,7 @@ func generateModel(ctx context.Context, opt GenerateModelOptions, res *GenerateR
 			}
 
 			data := modelTemplateData{
-				Module:  cfg.Name,
+				Module:  modPath,
 				Package: "model",
 				Dialect: d,
 				Table:   table,
@@ -424,7 +430,7 @@ func generateModel(ctx context.Context, opt GenerateModelOptions, res *GenerateR
 	}
 
 	if opt.Check {
-		svcPath, svcNew, err := renderServiceContext(root, cfg.Name, tables, schemaPkgImport, schemaPkgName, migrationsPkgImport, migrationsPkgName, d)
+		svcPath, svcNew, err := renderServiceContext(root, modPath, tables, schemaPkgImport, schemaPkgName, migrationsPkgImport, migrationsPkgName, d)
 		if err != nil {
 			return fmt.Errorf("render service context: %w", err)
 		}
@@ -440,7 +446,7 @@ func generateModel(ctx context.Context, opt GenerateModelOptions, res *GenerateR
 		return reportDrift(root, "scorix generate model", drifted)
 	}
 
-	patched, err := patchServiceContext(root, cfg.Name, tables, schemaPkgImport, schemaPkgName, migrationsPkgImport, migrationsPkgName, d)
+	patched, err := patchServiceContext(root, modPath, tables, schemaPkgImport, schemaPkgName, migrationsPkgImport, migrationsPkgName, d)
 	if err != nil {
 		return fmt.Errorf("patch service context: %w", err)
 	}
