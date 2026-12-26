@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
-    <application>
+    <application
+        android:dataExtractionRules="@xml/scorix_data_extraction"
+        tools:targetApi="31">
         <meta-data android:name="dev.scorix.registrar.core" android:value="dev.scorix.core.Registrar" />
         <!-- Files handed to the share sheet; ${applicationId} keeps two apps on one phone from clashing. -->
         <provider

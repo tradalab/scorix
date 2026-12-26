@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sealed master key opens only with this phone's Keystore, so a copy on another phone is dead weight. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="config/scorix-keystore/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="config/scorix-keystore/" />
+    </device-transfer>
+</data-extraction-rules>
