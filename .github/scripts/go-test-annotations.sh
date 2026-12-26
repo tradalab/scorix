@@ -8,6 +8,9 @@ awk '
   /^ *--- (PASS|SKIP): / { if (name) print "::error title=" name "::" msg; name = ""; next }
   /^(FAIL|ok)[ \t]/ { if (name) print "::error title=" name "::" msg; name = "" }
   /^FAIL[ \t]/ && /\[build failed\]|\[setup failed\]/ { print "::error title=" $2 "::" $0 }
+  /^\t?running tests:/ { running = 1; next }
+  running && /^\t/ { sub(/^\t+/, ""); print "::error title=still running at the timeout::" $0; next }
+  { running = 0 }
   /^panic: / { print "::error title=panic::" $0 }
   name && /^    / { sub(/^ +/, ""); if (length(msg) < 900) msg = msg (msg ? " | " : "") $0 }
   END { if (name) print "::error title=" name "::" msg }

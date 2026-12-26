@@ -97,7 +97,7 @@ func TestAdhocSigningSealsWhatTheLinkerLeftOpen(t *testing.T) {
 	}
 }
 
-const alarmThenExec = `alarm 60; exec @ARGV or die "exec: $!"`
+const alarmThenExec = `alarm 30; exec @ARGV or die "exec: $!"`
 
 func orAlarm(name string, args ...string) *exec.Cmd {
 	return exec.Command("perl", append([]string{"-e", alarmThenExec, name}, args...)...)
@@ -157,7 +157,10 @@ func keychainIdentity(t *testing.T) string {
 	}
 	run("sudo", "-n", "perl", "-e", alarmThenExec, "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign", "-k", "/Library/Keychains/System.keychain", cert)
 	t.Cleanup(func() {
-		_ = exec.Command("sudo", "-n", "perl", "-e", alarmThenExec, "security", "remove-trusted-cert", "-d", cert).Run()
+		untrust := exec.Command("sudo", "-n", "perl", "-e", alarmThenExec, "security", "remove-trusted-cert", "-d", cert)
+		if b, err := untrust.CombinedOutput(); err != nil {
+			t.Logf("%q may still be trusted on this machine, remove-trusted-cert did not finish: %v\n%s", name, err, b)
+		}
 	})
 	return name
 }
