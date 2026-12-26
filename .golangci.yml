@@ -1,0 +1,29 @@
+version: "2"
+linters:
+  settings:
+    govet:
+      disable:
+        - unsafeptr
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        - -QF*
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # A test drives a call and asserts on what it left behind, not on every return value.
+      - path: _test\.go
+        linters: [errcheck]
+      # conf and llm read struct tags of their own that encoding/json does not know.
+      - path: (conf|llm)/.*_test\.go
+        text: SA5008
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

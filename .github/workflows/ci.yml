@@ -123,6 +123,8 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: golangci-lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
       # unsafeptr off, packages all on: it reads every uintptr in a pointer
       # conversion as a Go pointer, and all six it finds here are foreign. Dropping
       # whole packages instead is how the three drivers went unvetted entirely.
@@ -198,8 +200,6 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # A probe, not a gate, until this job has a green run on record.
-    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -239,7 +239,6 @@ jobs:
   # exactly where it fires.
   e2e-oldest:
     runs-on: ubuntu-22.04
-    continue-on-error: true # a probe until it goes green once, like macOS above
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

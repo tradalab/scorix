@@ -138,21 +138,18 @@ func (p *Process) launch(ctx context.Context) (chan error, error) {
 		case werr := <-exited:
 			return nil, fmt.Errorf("proc: %s exited before becoming healthy (%v)\n%s", p.spec.Path, werr, p.logsTail())
 		case <-ctx.Done():
-			p.terminate()
-			<-exited
+			p.reap(exited)
 			return nil, ctx.Err()
 		default:
 		}
 		if time.Now().After(deadline) {
-			p.terminate()
-			<-exited
+			p.reap(exited)
 			return nil, fmt.Errorf("proc: %s not healthy within %s\n%s", p.spec.Path, p.spec.ReadyTimeout, p.logsTail())
 		}
 		select {
 		case <-time.After(p.spec.PollInterval):
 		case <-ctx.Done():
-			p.terminate()
-			<-exited
+			p.reap(exited)
 			return nil, ctx.Err()
 		}
 	}
@@ -349,4 +346,9 @@ func PortTaken(err error) bool {
 		}
 	}
 	return false
+}
+
+func (p *Process) reap(exited <-chan error) {
+	p.terminate()
+	<-exited //nolint:errcheck
 }

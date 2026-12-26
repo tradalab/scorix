@@ -28,7 +28,7 @@ func init() {
 	rootCmd.AddCommand(breakingCmd)
 	breakingCmd.Flags().StringVar(&breakingAgainst, "against", "", "the old proto: a file, or REV:PATH read with git show")
 	breakingCmd.Flags().StringVar(&breakingLevel, "level", "contract", "wire, json or contract")
-	breakingCmd.MarkFlagRequired("against")
+	_ = breakingCmd.MarkFlagRequired("against")
 	jsonCommand(breakingCmd, func(cmd *cobra.Command, out io.Writer) error {
 		return runner.Breaking(cmd.Context(), runner.BreakingOptions{
 			Before: breakingAgainst, After: cmd.Flags().Arg(0), Level: breakingLevel, JSONOut: out,

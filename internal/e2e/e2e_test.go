@@ -200,13 +200,6 @@ func askInt(t *testing.T, expr string) int {
 	return n
 }
 
-func askBool(t *testing.T, expr string) bool {
-	t.Helper()
-	var b bool
-	decode(t, expr, ask(t, expr), &b)
-	return b
-}
-
 func decode(t *testing.T, expr string, raw json.RawMessage, into any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, into); err != nil {

@@ -16,7 +16,7 @@ import (
 )
 
 func New() window.Driver {
-	return mobilebridge.New("ioswebview", mobilebridge.URLs{ToWeb: sameURL, FromWeb: fromWebURL, Origin: originOf}, toHost)
+	return mobilebridge.New("ioswebview", mobilebridge.URLs{ToWeb: func(u string) string { return u }, FromWeb: fromWebURL, Origin: originOf}, toHost)
 }
 
 func toHost(op int, data []byte) {

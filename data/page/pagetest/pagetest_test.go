@@ -234,15 +234,6 @@ type grpcErr struct{ s *grpcStatus }
 func (e grpcErr) Error() string           { return "rpc error" }
 func (e grpcErr) GRPCStatus() *grpcStatus { return e.s }
 
-type textStatus struct{}
-
-func (textStatus) Code() string { return "invalid_argument" }
-
-type textErr struct{}
-
-func (textErr) Error() string          { return "text code" }
-func (textErr) GRPCStatus() textStatus { return textStatus{} }
-
 type wrongShape struct{}
 
 func (wrongShape) Error() string           { return "wrong shape" }

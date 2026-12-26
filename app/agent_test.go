@@ -222,9 +222,7 @@ func TestAnAgentToolKeepsItsTimeout(t *testing.T) {
 func TestAToolThatPanicsIsAnErrorNotADeadApp(t *testing.T) {
 	a, _ := mcpApp(t, false)
 	a.Command("boom", func(context.Context, json.RawMessage, ipc.Stream) (any, error) {
-		var m map[string]int
-		m["x"] = 1
-		return nil, nil
+		panic("boom")
 	})
 	a.MCPTool(MCPTool{Name: "boom", Command: "boom", InputSchema: json.RawMessage(`{"type":"object"}`)})
 	_, err := agentTool(t, a, "boom").Run(context.Background(), json.RawMessage(`{}`))

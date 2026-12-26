@@ -340,7 +340,7 @@ func (a *Authenticator) accepted(ctx context.Context) (Clients, error) {
 			a.asked = now
 			return true
 		}
-		if a.start(ctx, true, claim, func() { a.load(ctx) }) {
+		if a.start(ctx, true, claim, func() { _, _ = a.load(ctx) }) {
 			a.settled(ctx)
 		}
 	case stale:

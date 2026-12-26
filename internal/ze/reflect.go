@@ -14,7 +14,7 @@ func DecodeArg(raw json.RawMessage, argType reflect.Type) (reflect.Value, error)
 		}
 	}
 
-	if argType.Kind() == reflect.Ptr {
+	if argType.Kind() == reflect.Pointer {
 		return argPtr, nil
 	}
 	return argPtr.Elem(), nil

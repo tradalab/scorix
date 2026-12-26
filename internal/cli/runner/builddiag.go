@@ -29,7 +29,7 @@ func collectBuildDiagnostics(bc *BuildContext, r io.Reader) {
 			if err != io.EOF {
 				// Whatever the toolchain said next is not ours to swallow: this is
 				// the only copy the human gets, stdout being the JSON document.
-				io.Copy(os.Stdout, io.MultiReader(dec.Buffered(), r))
+				_, _ = io.Copy(os.Stdout, io.MultiReader(dec.Buffered(), r))
 			}
 			return
 		}

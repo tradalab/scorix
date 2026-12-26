@@ -42,15 +42,12 @@ func TestRenderThenCommit_Batch_AbortsBeforeAnyWrite(t *testing.T) {
 		{Path: bad, Template: "package main\nfunc {{.Name}}( {", Data: struct{ Name string }{"f"}, Go: true, Force: true},
 	}
 
-	var staged []stagedFile
 	var renderErr error
 	for _, f := range files {
-		s, err := renderGeneratedFile(f)
-		if err != nil {
+		if _, err := renderGeneratedFile(f); err != nil {
 			renderErr = err
 			break
 		}
-		staged = append(staged, s)
 	}
 	if renderErr == nil {
 		t.Fatal("expected a render error from the malformed Go file")

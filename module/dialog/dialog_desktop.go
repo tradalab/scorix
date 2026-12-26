@@ -150,7 +150,7 @@ func message(_ context.Context, req MessageRequest) error {
 }
 
 func openFileData(ctx context.Context, req OpenFileDataRequest) (*FileData, error) {
-	path, err := openFile(ctx, OpenFileRequest{Title: req.Title, Filter: req.Filter, Ext: req.Ext})
+	path, err := openFile(ctx, OpenFileRequest(req))
 	if err != nil || path == "" {
 		return nil, err
 	}

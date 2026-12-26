@@ -45,7 +45,7 @@ func TestValueAndAllHandOutCopiesTheCallerMayChange(t *testing.T) {
 	}
 	v, _ := m.Value("prefs")
 	v.(map[string]any)["tabs"].([]any)[0] = "changed"
-	all, _ := m.All(nil)
+	all, _ := m.All(t.Context())
 	all["prefs"].(map[string]any)["extra"] = true
 	again, _ := m.Value("prefs")
 	if got := again.(map[string]any); got["tabs"].([]any)[0] != "a" || got["extra"] != nil {

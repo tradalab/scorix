@@ -4,8 +4,6 @@ package ioswebview
 
 import "strings"
 
-func sameURL(u string) string { return u }
-
 func fromWebURL(u string) (string, bool) { return u, strings.Contains(u, "://") }
 
 func originOf(u string) string {

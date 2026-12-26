@@ -66,7 +66,7 @@ func ResolveOverrides(out any, opts ResolveOptions) error {
 	}
 
 	rv := reflect.ValueOf(out)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("config: ResolveOverrides needs a non-nil pointer to struct, got %T", out)
 	}
 	sv := rv.Elem()
@@ -166,7 +166,7 @@ type EnvVar struct {
 // environment; sealed fields come back with Sealed=true.
 func DescribeEnv(out any, prefix string) []EnvVar {
 	rv := reflect.ValueOf(out)
-	if rv.Kind() == reflect.Ptr {
+	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
 	if rv.Kind() != reflect.Struct {

@@ -101,7 +101,7 @@ func (d *DB) TransactCtx(ctx context.Context, fn func(context.Context, Session) 
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			panic(p)
 		}
 		if err != nil {

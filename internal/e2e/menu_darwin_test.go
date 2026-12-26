@@ -32,6 +32,13 @@ var (
 	keyEvent     func(objc.ID, objc.SEL, uint64, point, uint64, float64, int64, objc.ID, objc.ID, objc.ID, bool, uint16) objc.ID
 )
 
+func askBool(t *testing.T, expr string) bool {
+	t.Helper()
+	var b bool
+	decode(t, expr, ask(t, expr), &b)
+	return b
+}
+
 func onMain[T any](t *testing.T, fn func() T) T {
 	t.Helper()
 	ch := make(chan T, 1)
