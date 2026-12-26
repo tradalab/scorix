@@ -86,6 +86,25 @@ func init() {
 	generateOpenAPICmd.Flags().BoolVar(&generateOpenAPIOpt.Check, "check", false, "verify the file is in sync without writing (CI drift guard)")
 }
 
+var generateStreamsCmd = &cobra.Command{
+	Use:   "streams",
+	Short: "Generate the TypeScript client of a service's streaming rpcs over WebSocket (transport/ws)",
+}
+
+var generateStreamsOpt runner.GenerateStreamsOptions
+
+func init() {
+	jsonCommand(generateStreamsCmd, func(cmd *cobra.Command, out io.Writer) error {
+		opt := generateStreamsOpt
+		opt.JSONOut = out
+		return runner.GenerateStreams(cmd.Context(), opt)
+	})
+	generateCmd.AddCommand(generateStreamsCmd)
+	generateStreamsCmd.Flags().StringVarP(&generateStreamsOpt.Proto, "proto", "p", "", "proto file of the service")
+	generateStreamsCmd.Flags().StringVarP(&generateStreamsOpt.Out, "out", "o", "", "TypeScript file to write")
+	generateStreamsCmd.Flags().BoolVar(&generateStreamsOpt.Check, "check", false, "verify the file is in sync without writing (CI drift guard)")
+}
+
 var generateDispatchCmd = &cobra.Command{
 	Use:   "dispatch",
 	Short: "Generate the server that hands each rpc to its logic type, in place of goctl's",

@@ -32,6 +32,7 @@ const (
 	ShellHooksEvents = "static/codegen/shell/hooks_events.ts"
 	ShellModules     = "static/codegen/shell/modules.ts"
 	ShellLibScorix   = "static/codegen/shell/lib_scorix.ts"
+	WebStreams       = "static/codegen/web/streams.ts"
 	DocsIPCSurface   = "static/codegen/docs/ipc-surface.md"
 	AndroidPlugins   = "static/codegen/android/plugins.kt"
 	IOSPlugins       = "static/codegen/ios/plugins.swift"
