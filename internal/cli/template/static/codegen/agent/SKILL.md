@@ -57,9 +57,17 @@ Options of `(scorix.v1.rpc)`, enforced before the logic runs:
 | `effect: READONLY \| IDEMPOTENT \| MUTATING \| DESTRUCTIVE` | an agent may not run the last two unless `agent` allows it |
 | `timeout: "5s"` | ends the call's context |
 | `rate: { calls: 60 window: "1m" per: CALLER }` | refuses the call over it with code `overloaded` and `details.retry_after` seconds; `per` is `CALLER`, `TENANT`, `ADDRESS` or `ALL` |
+| `in_flight: { calls: 2 per: CALLER }` | refuses a call while that many already run, with code `overloaded`; a stream counts until it ends |
 | `permission: "notes.write"` | the app's Authorizer decides who holds it |
 | `audit: true` | reports the call to `app.Options.Audit` |
 | `agent: AGENT_ALLOW \| AGENT_CONFIRM \| AGENT_DENY` | what an AI agent may do with it |
+
+`scorix docs contract` prints every option.
+
+## Look an API up
+
+`scorix docs` lists scorix's packages, `scorix docs fault` or `scorix docs kernel Rule` prints one. It reads the
+version this app builds with, so trust it over memory. As an MCP tool: `scorix_docs`.
 
 ## Push an event to the page
 

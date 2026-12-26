@@ -79,6 +79,18 @@ func builtinTools(s *Server) []tool {
 			},
 		},
 		{
+			name:        "scorix_docs",
+			description: "Read scorix's documentation at the exact version this app builds with. No topic lists the packages; topic contract is every option of idl/app.proto; a package, with or without a symbol, is its Go doc. Prefer it to memory: the API moves between versions.",
+			schema: obj(map[string]any{
+				"dir":    dirProp(),
+				"topic":  strProp("contract, or a package such as fault or transport/connect"),
+				"symbol": strProp("one symbol of the package, such as Rule or Rule.Hold"),
+			}),
+			run: func(ctx context.Context, a args, out io.Writer) error {
+				return runner.Docs(ctx, runner.DocsOptions{JSONOut: out, Dir: a.str("dir", "."), Topic: a.str("topic", ""), Symbol: a.str("symbol", "")})
+			},
+		},
+		{
 			name:        "scorix_build",
 			timeout:     30 * time.Minute,
 			description: "Build the app binary. A failure carries diagnostics[] with file, line and message, so there is no compiler output to parse.",

@@ -141,6 +141,7 @@ func TestEveryToolAnswersExactlyLikeItsCLICommand(t *testing.T) {
 		{"test", []string{"test", "-d", dir}, "scorix_test", map[string]any{"dir": dir}},
 		{"lint", []string{"lint", "-d", dir}, "scorix_lint", map[string]any{"dir": dir}},
 		{"check", []string{"check", "-d", dir}, "scorix_check", map[string]any{"dir": dir}},
+		{"docs", []string{"docs", "fault", "-d", dir}, "scorix_docs", map[string]any{"dir": dir, "topic": "fault"}},
 		{"surface", []string{"surface", "-d", dir}, "scorix_surface", map[string]any{"dir": dir}},
 	}
 
