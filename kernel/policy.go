@@ -61,6 +61,8 @@ type Rule struct {
 	// FilterInHandler marks a listing whose handler applies the Filter itself, as when an
 	// element is visible through a related resource; no PostFilter runs on its response.
 	FilterInHandler bool
+	// Rates bound how often the procedure is called; a transport counts them in its Limiter.
+	Rates []Rate
 }
 
 func (r Rule) admitCaller(ctx context.Context, p Principal) error {

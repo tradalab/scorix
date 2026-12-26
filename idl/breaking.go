@@ -284,6 +284,12 @@ func messagesByName(f File) map[string]Message {
 	return out
 }
 
+func held(old []Rate, now Rate) bool {
+	return slices.ContainsFunc(old, func(o Rate) bool {
+		return o.Per == now.Per && o.Calls <= now.Calls && float64(o.Calls)*float64(now.Window) <= float64(now.Calls)*float64(o.Window)
+	})
+}
+
 func orderText(l *List) string {
 	parts := make([]string, len(l.Order))
 	for i, o := range l.Order {
@@ -330,6 +336,11 @@ func (d *diff) contracts(before, after File) {
 			}
 			if n.MaxAge > 0 && (o.MaxAge == 0 || n.MaxAge < o.MaxAge) {
 				d.add(Contract, where, "needs a sign-in within the last %s now%s", n.MaxAge, was(ageText(o.MaxAge)))
+			}
+			for _, rate := range n.Rates {
+				if !held(o.Rates, rate) {
+					d.add(Contract, where, "takes %d calls every %s per %s now, so a caller that sends more is refused with 429", rate.Calls, rate.Window, rate.Per)
+				}
 			}
 			if on, nn := agentRank(o), agentRank(n); nn > on {
 				d.add(Contract, where, "lets an agent do less now: %s, was %s", agentWords[nn], agentWords[on])

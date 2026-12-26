@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -445,6 +446,9 @@ func contract(svc string, md protoreflect.MethodDescriptor, rpc *RPC) error {
 	if err := access(where, md, rule, rpc); err != nil {
 		return err
 	}
+	if err := rates(where, rule, rpc); err != nil {
+		return err
+	}
 	if rpc.IsEvent && rpc.EventDir == "in" {
 		if err := inEventRule(where, *rpc); err != nil {
 			return err
@@ -461,6 +465,34 @@ func contract(svc string, md protoreflect.MethodDescriptor, rpc *RPC) error {
 		return nil
 	}
 	return eventAccess(where, md, event, rpc)
+}
+
+var perNames = map[scorixpb.Rate_Per]string{
+	scorixpb.Rate_CALLER: "caller", scorixpb.Rate_TENANT: "tenant", scorixpb.Rate_ADDRESS: "address", scorixpb.Rate_ALL: "all",
+}
+
+func rates(where string, rule *scorixpb.Rpc, rpc *RPC) error {
+	if len(rule.GetRate()) > 0 && rpc.IsEvent {
+		return fmt.Errorf("%s sets (scorix.v1.rpc) rate on an event, which has no reply to refuse with; drop it", where)
+	}
+	for _, r := range rule.GetRate() {
+		window, err := time.ParseDuration(r.GetWindow())
+		per := perNames[r.GetPer()]
+		switch {
+		case r.GetCalls() <= 0:
+			return fmt.Errorf("%s (scorix.v1.rpc) rate needs calls above 0", where)
+		case err != nil || window <= 0:
+			return fmt.Errorf("%s (scorix.v1.rpc) rate window %q is not a positive Go duration such as 1m", where, r.GetWindow())
+		case per == "":
+			return fmt.Errorf("%s (scorix.v1.rpc) rate needs per: CALLER, TENANT, ADDRESS or ALL", where)
+		case rpc.Anonymous && (per == "caller" || per == "tenant"):
+			return fmt.Errorf("%s is limited per %s but takes anonymous callers, who have neither; use ADDRESS", where, r.GetPer())
+		case slices.ContainsFunc(rpc.Rates, func(o Rate) bool { return o.Per == per && o.Window == window }):
+			return fmt.Errorf("%s has two rates per %s every %s; keep the smaller", where, r.GetPer(), window)
+		}
+		rpc.Rates = append(rpc.Rates, Rate{Calls: int(r.GetCalls()), Window: window, Per: per})
+	}
+	return nil
 }
 
 func inEventRule(where string, rpc RPC) error {

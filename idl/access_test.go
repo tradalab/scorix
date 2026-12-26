@@ -60,6 +60,26 @@ func TestAResourceOrMaxAgeThatCannotHoldIsRefused(t *testing.T) {
 	}
 }
 
+func TestARateIsReadAndOneThatCannotHoldIsRefused(t *testing.T) {
+	got := parsed(t, `service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { rate: { calls: 60 window: "1m" per: CALLER } rate: { calls: 5 window: "1s" per: ADDRESS } }; } }`)["Do"]
+	if want := []Rate{{60, time.Minute, "caller"}, {5, time.Second, "address"}}; !reflect.DeepEqual(got.Rates, want) {
+		t.Errorf("rates = %+v, want %+v", got.Rates, want)
+	}
+	for name, c := range map[string]struct{ opt, event, want string }{
+		"no calls":       {`rate: { window: "1m" per: ALL }`, "", "calls above 0"},
+		"no window":      {`rate: { calls: 1 per: ALL }`, "", `window "" is not a positive Go duration`},
+		"no per":         {`rate: { calls: 1 window: "1m" }`, "", "needs per"},
+		"anonymous":      {`anonymous: true rate: { calls: 1 window: "1m" per: CALLER }`, "", "use ADDRESS"},
+		"the same twice": {`rate: { calls: 1 window: "1m" per: ALL } rate: { calls: 2 window: "60s" per: ALL }`, "", "keep the smaller"},
+		"an event":       {`rate: { calls: 1 window: "1m" per: ALL }`, `option (scorix.v1.event) = { direction: IN };`, "no reply to refuse with"},
+	} {
+		svc := "service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { " + c.opt + " }; " + c.event + " } }"
+		if _, err := Parse("app.proto", traitHead+svc); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 const rolesHead = `syntax = "proto3";
 package acme;
 import "scorix/v1/annotations.proto";

@@ -86,6 +86,18 @@ func TestOpenAPIDescribesEachRouteFromItsTraits(t *testing.T) {
 	}
 }
 
+func TestOpenAPINamesTheRetryAfterOfALimitedRoute(t *testing.T) {
+	doc := genOpenAPI(t, strings.Replace(openAPIProto, `body: "*" }; }`, `body: "*" }; option (scorix.v1.rpc) = { rate: { calls: 1 window: "1m" per: ALL } }; }`, 1), "1")
+	path := doc["paths"].(map[string]any)["/v1/links/{link_id}"].(map[string]any)
+	limited := path["put"].(map[string]any)["responses"].(map[string]any)["429"]
+	if m, _ := limited.(map[string]any); m == nil || m["headers"].(map[string]any)["Retry-After"] == nil {
+		t.Errorf("429 = %v, want its Retry-After header", limited)
+	}
+	if path["get"].(map[string]any)["responses"].(map[string]any)["429"] != nil {
+		t.Error("a route with no rate answers 429")
+	}
+}
+
 func TestOpenAPIOfAnAllAnonymousServiceDeclaresNoBearer(t *testing.T) {
 	doc := genOpenAPI(t, strings.Replace(openAPIProto, `body: "*" }`, `body: "*" anonymous: true }`, 1), "")
 	if doc["info"].(map[string]any)["version"] != "0" {

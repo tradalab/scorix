@@ -22,6 +22,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/tradalab/scorix/observe"
+	"github.com/tradalab/scorix/webreq"
 	"github.com/tradalab/scorix/workload"
 )
 
@@ -44,6 +45,9 @@ type Options struct {
 	// above it and more calls are in flight than recently finished. gRPC calls and Connect streams are judged
 	// but never counted. Zero never sheds, above 1 fails Run, and an unreadable CPU sheds nothing.
 	ShedAboveCPU float64
+	// Trust names the proxies whose X-Forwarded-* headers are believed, for the client address a
+	// PerAddress rate counts. The zero value believes a loopback peer only, so behind an ingress set it.
+	Trust webreq.Trust
 }
 
 type Server struct {
@@ -211,7 +215,7 @@ func (s *Server) watchCPU(ctx context.Context) error {
 			case <-ctx.Done():
 				return
 			case now := <-tick.C:
-				s.cpu.sample(now)
+				_ = s.cpu.sample(now)
 			}
 		}
 	}()
@@ -310,15 +314,18 @@ func (s *Server) handler() http.Handler {
 			})
 		}
 	})
+	seen := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mux.ServeHTTP(w, webreq.With(r, s.opt.Trust.View(r)))
+	})
 	if s.opt.Log == nil {
-		return workload.Capture(s.mux)
+		return workload.Capture(seen)
 	}
 	return workload.Capture(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &recorder{ResponseWriter: w}
 		stream := new(bool)
 		ctx := context.WithValue(observe.WithLogger(r.Context(), s.opt.Log), streamMark{}, stream)
-		s.mux.ServeHTTP(rec, r.WithContext(ctx))
+		seen.ServeHTTP(rec, r.WithContext(ctx))
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/webreq"
 )
@@ -196,7 +197,7 @@ func guardHosts(g hostGate, hsts string, next http.Handler) http.Handler {
 		if hsts != "" && view.Secure() {
 			w.Header().Set("Strict-Transport-Security", hsts)
 		}
-		next.ServeHTTP(w, webreq.With(r, view))
+		next.ServeHTTP(w, webreq.With(r.WithContext(kernel.WithAddress(r.Context(), view.ClientIP)), view))
 	})
 }
 

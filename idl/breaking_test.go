@@ -253,6 +253,33 @@ func TestAnEnumOrAMapChangeIsReportedAtItsLevel(t *testing.T) {
 	}
 }
 
+func TestOnlyATighterRateBreaksACaller(t *testing.T) {
+	at := func(rate string) string {
+		return edit(t, "permission: \"links.write\"", "permission: \"links.write\" "+rate)
+	}
+	minute := at(`rate: { calls: 60 window: "1m" per: CALLER }`)
+	for name, c := range map[string]struct {
+		before, after string
+		breaks        bool
+	}{
+		"added":         {breakBase, minute, true},
+		"dropped":       {minute, breakBase, false},
+		"the same":      {minute, minute, false},
+		"fewer":         {minute, at(`rate: { calls: 30 window: "1m" per: CALLER }`), true},
+		"more":          {minute, at(`rate: { calls: 90 window: "1m" per: CALLER }`), false},
+		"a longer wait": {minute, at(`rate: { calls: 60 window: "1h" per: CALLER }`), true},
+		"per everyone":  {minute, at(`rate: { calls: 60 window: "1m" per: ALL }`), true},
+	} {
+		found, err := Breaking("app.proto", c.before, c.after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(found) > 0) != c.breaks {
+			t.Errorf("%s = %v, want a break %v", name, found, c.breaks)
+		}
+	}
+}
+
 func TestOnlyAShorterMaxAgeBreaksACaller(t *testing.T) {
 	at := func(age string) string {
 		return edit(t, "permission: \"links.write\"", "permission: \"links.write\" max_age: \""+age+"\"")

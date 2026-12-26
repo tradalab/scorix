@@ -159,6 +159,8 @@ type RPC struct {
 	// FilterInHandler is true when the handler applies the ResourceList filter and no check
 	// runs after the read.
 	FilterInHandler bool
+	// Rates bound how often the rpc is called.
+	Rates []Rate
 
 	// List is nil for an rpc that does not page.
 	List *List
@@ -171,6 +173,13 @@ type RPC struct {
 type ResourceRef struct {
 	Type  string
 	Field string
+}
+
+// Rate is one (scorix.v1.rpc) rate; Per is "caller", "tenant", "address" or "all".
+type Rate struct {
+	Calls  int
+	Window time.Duration
+	Per    string
 }
 
 // List is an rpc's (scorix.v1.list) option.

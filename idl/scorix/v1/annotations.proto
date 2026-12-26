@@ -99,6 +99,30 @@ message Rpc {
   // group listed because it holds a connection the caller may read; nothing is checked after
   // the read. It needs a bare resource_list type.
   bool filter_in_handler = 13;
+  // rate bounds how often the rpc is called, such as {calls: 60, window: "1m", per: CALLER}. Every
+  // entry holds; a call over one is refused with 429 and Retry-After.
+  repeated Rate rate = 14;
+}
+
+// Rate lets calls through at once and then that many every window, evenly spread.
+message Rate {
+  // Per is who shares one count.
+  enum Per {
+    PER_UNSPECIFIED = 0;
+    // CALLER is the signed-in caller, with the person it acts for.
+    CALLER = 1;
+    // TENANT is the organisation the service's Authenticator names, else the caller.
+    TENANT = 2;
+    // ADDRESS is the network address, counted before sign-in is checked; use it on an anonymous
+    // rpc at the edge, where the address is the client's and not another service's.
+    ADDRESS = 3;
+    // ALL is every call together.
+    ALL = 4;
+  }
+  int32 calls = 1;
+  // window is a Go duration such as "1m".
+  string window = 2;
+  Per per = 3;
 }
 
 // List pages an rpc by keyset (AIP-158). Its request has page_size (int32) and page_token,

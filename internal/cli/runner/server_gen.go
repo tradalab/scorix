@@ -125,6 +125,13 @@ func ruleText(rpc idl.RPC, pkg string) string {
 	if rpc.FilterInHandler {
 		parts = append(parts, "FilterInHandler: true")
 	}
+	if len(rpc.Rates) > 0 {
+		var rates []string
+		for _, r := range rpc.Rates {
+			rates = append(rates, fmt.Sprintf("{Calls: %d, Window: %d, Per: %q}", r.Calls, r.Window.Nanoseconds(), r.Per))
+		}
+		parts = append(parts, "Rates: []"+pkg+".Rate{"+strings.Join(rates, ", ")+"}")
+	}
 	return pkg + ".Rule{" + strings.Join(parts, ", ") + "}"
 }
 

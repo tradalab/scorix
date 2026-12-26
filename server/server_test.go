@@ -21,6 +21,7 @@ import (
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/observe"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
+	"github.com/tradalab/scorix/webreq"
 )
 
 const echo = "/test.Echo/Say"
@@ -544,5 +545,44 @@ func TestAServerRunAgainAfterAStopStillAnswersHealthz(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("round %d: Run = %v", round, err)
 		}
+	}
+}
+
+func TestARateCountsTheClientAddressATrustedProxyNames(t *testing.T) {
+	proxied := func(trust string) int {
+		m, err := scorixconnect.NewMux(scorixconnect.Options{Auth: anyone, Timeout: time.Second, Limiter: kernel.NewMemoryLimiter()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		scorixconnect.Unary(m, echo, kernel.Rule{Rates: []kernel.Rate{{Calls: 1, Window: time.Hour, Per: kernel.PerAddress}}}, func(_ context.Context, in *wrapperspb.StringValue) (*wrapperspb.StringValue, error) { return in, nil })
+		proxies, err := webreq.ParseTrust("test", trust)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := New(Options{Trust: proxies})
+		s.Mount("/test.Echo/", m)
+		srv := httptest.NewServer(s.handler())
+		defer srv.Close()
+		served := 0
+		for _, client := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.2"} {
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+echo, strings.NewReader(`"x"`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Forwarded-For", client)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				served++
+			}
+		}
+		return served
+	}
+	if n := proxied("127.0.0.0/8,::1/128"); n != 2 {
+		t.Errorf("behind a trusted proxy %d calls passed, want one for each client", n)
+	}
+	if n := proxied("10.0.0.0/8"); n != 1 {
+		t.Errorf("from a peer outside the trusted range %d calls passed, want a forged header to change nothing", n)
 	}
 }

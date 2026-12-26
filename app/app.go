@@ -104,6 +104,7 @@ type Options struct {
 type App struct {
 	lock    *appLock
 	reg     *ipc.Registry
+	limiter kernel.Limiter
 	opts    Options
 	schemes map[string]fs.FS
 	ready   []func(*App)
@@ -235,6 +236,7 @@ func New(opts Options) (*App, error) {
 
 	a := &App{
 		reg:     ipc.NewRegistry(),
+		limiter: kernel.NewMemoryLimiter(),
 		opts:    opts,
 		schemes: map[string]fs.FS{},
 		senders: map[int]*senderChan{},

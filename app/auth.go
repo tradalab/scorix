@@ -143,6 +143,12 @@ func (a *App) gate(ctx context.Context, name string, data json.RawMessage, run f
 		err = a.refuseUnruled(ctx, name, p)
 	}
 	if err == nil {
+		err = rule.ThrottleAddress(ctx, a.limiter, name)
+	}
+	if err == nil {
+		err = rule.ThrottleCaller(ctx, a.limiter, name, p)
+	}
+	if err == nil {
 		ctx, err = rule.AdmitRequest(ctx, p, pol)
 		err = a.stepUpHint(ctx, err)
 	}

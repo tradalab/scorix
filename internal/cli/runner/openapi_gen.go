@@ -114,13 +114,17 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 					params = append(params, map[string]any{"name": f.WireName, "in": "query", "schema": paramOf(f)})
 				}
 			}
+			responses := map[string]any{
+				"200":     map[string]any{"description": "OK", "content": map[string]any{"application/json": map[string]any{"schema": ref(rpc.ResponseType)}}},
+				"default": map[string]any{"description": "The call failed or was refused"},
+			}
+			if len(rpc.Rates) > 0 {
+				responses["429"] = map[string]any{"description": "Too many calls; try again after Retry-After seconds", "headers": map[string]any{"Retry-After": map[string]any{"schema": map[string]any{"type": "integer"}}}}
+			}
 			op := map[string]any{
 				"operationId": svc.Name + "_" + rpc.Name,
 				"tags":        []string{svc.Name},
-				"responses": map[string]any{
-					"200":     map[string]any{"description": "OK", "content": map[string]any{"application/json": map[string]any{"schema": ref(rpc.ResponseType)}}},
-					"default": map[string]any{"description": "The call failed or was refused"},
-				},
+				"responses":   responses,
 			}
 			if rpc.Doc != "" {
 				op["description"] = rpc.Doc

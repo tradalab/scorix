@@ -23,6 +23,7 @@ import (
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
 	"github.com/tradalab/scorix/transport/internal/gate"
+	"github.com/tradalab/scorix/webreq"
 )
 
 // Options apply to every route of a Mux. Auth and Timeout are required.
@@ -37,6 +38,9 @@ type Options struct {
 	// Replay keeps outcomes for every route whose Rule sets Replay; share the Connect Mux's
 	// store so a retry reaches the same outcome whichever transport it takes.
 	Replay kernel.ReplayStore
+	// Limiter counts the calls of every route whose Rule sets Rates; share the Connect Mux's so a
+	// caller has one count whichever transport it takes.
+	Limiter kernel.Limiter
 	// Audit records every call to a route whose Rule sets Audit.
 	Audit kernel.Auditor
 	// Observer sees every call, audited or not; nil sees none.
@@ -75,7 +79,7 @@ type Route struct {
 }
 
 // Handle serves fn at r. It panics when the same method and path are handled twice, or when
-// r.Rule needs a Policy, Audit or Replay store the Mux lacks.
+// r.Rule needs a Policy, Audit, Replay store or Limiter the Mux lacks.
 func Handle[Req, Res any, PReq interface {
 	*Req
 	proto.Message
@@ -91,6 +95,9 @@ func Handle[Req, Res any, PReq interface {
 	}
 	if r.Rule.Replay && m.opt.Replay == nil {
 		panic("transport/rest: " + r.Method + " " + r.Path + " replays an Idempotency-Key and the Mux has no Replay store")
+	}
+	if len(r.Rule.Rates) > 0 && m.opt.Limiter == nil {
+		panic("transport/rest: " + r.Method + " " + r.Path + " limits its rate and the Mux has no Limiter")
 	}
 	m.mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, hr *http.Request) {
 		var err error
@@ -110,6 +117,11 @@ func Handle[Req, Res any, PReq interface {
 				m.opt.Audit(ctx, kernel.Audit{Transport: "rest", Procedure: r.Procedure, Principal: p, Request: clean, Duration: time.Since(start), Err: err})
 			}, &err)
 		}
+		ctx = kernel.WithAddress(ctx, webreq.Of(hr).ClientIP)
+		if err = r.Rule.ThrottleAddress(ctx, m.opt.Limiter, r.Procedure); err != nil {
+			m.opt.WriteError(w, hr, err)
+			return
+		}
 		authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
 		if err != nil {
 			m.opt.WriteError(w, hr, err)
@@ -124,6 +136,10 @@ func Handle[Req, Res any, PReq interface {
 		}
 		ctx = kernel.WithRequest(ctx, kernel.ProtoFields(req))
 		p, _ := kernel.PrincipalFrom(ctx)
+		if err = r.Rule.ThrottleCaller(ctx, m.opt.Limiter, r.Procedure, p); err != nil {
+			m.opt.WriteError(w, hr, err)
+			return
+		}
 		if ctx, err = r.Rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
@@ -149,7 +165,7 @@ func Handle[Req, Res any, PReq interface {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Write(body)
+		_, _ = w.Write(body)
 	})
 }
 
@@ -340,8 +356,16 @@ func writeError(w http.ResponseWriter, _ *http.Request, err error) {
 	if c := Challenge(err); c != "" {
 		w.Header().Set("WWW-Authenticate", c)
 	}
+	SetRetryAfter(w.Header(), err)
 	w.WriteHeader(Status(err))
-	w.Write(body)
+	_, _ = w.Write(body)
+}
+
+// SetRetryAfter sets Retry-After when err is the refusal of a rate, for an Options.WriteError.
+func SetRetryAfter(h http.Header, err error) {
+	if after, ok := kernel.RetryAfter(err); ok {
+		h.Set("Retry-After", strconv.FormatInt(after, 10))
+	}
 }
 
 // Challenge is the WWW-Authenticate value err asks for: the RFC 9470 step-up challenge for

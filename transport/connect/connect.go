@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"connectrpc.com/connect"
@@ -17,6 +18,7 @@ import (
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	"github.com/tradalab/scorix/transport/internal/gate"
+	"github.com/tradalab/scorix/webreq"
 )
 
 // Options apply to every handler of a Mux. Auth and Timeout are required; NewMux fails without them.
@@ -31,6 +33,8 @@ type Options struct {
 	Wire func(error) *connect.Error
 	// Replay keeps outcomes for every procedure whose Rule sets Replay.
 	Replay kernel.ReplayStore
+	// Limiter counts the calls of every procedure whose Rule sets Rates.
+	Limiter kernel.Limiter
 	// Audit records every call to a procedure whose Rule sets Audit.
 	Audit kernel.Auditor
 	// Observer sees every call, audited or not; nil sees none.
@@ -59,7 +63,7 @@ func NewMux(opt Options) (*Mux, error) {
 }
 
 // Unary registers fn under procedure ("/pkg.Service/Method") with its contract rule. It panics
-// when procedure is registered twice, or rule needs a Policy, Audit or Replay store the Mux lacks.
+// when procedure is registered twice, or rule needs a Policy, Audit, Replay store or Limiter the Mux lacks.
 func Unary[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(context.Context, *Req) (*Res, error)) {
 	m.claim(procedure, rule)
 	m.routes[procedure] = connect.NewUnaryHandler(procedure, func(ctx context.Context, req *connect.Request[Req]) (*connect.Response[Res], error) {
@@ -194,6 +198,9 @@ func (m *Mux) claim(procedure string, rule kernel.Rule) {
 	if rule.Replay && m.opt.Replay == nil {
 		panic("transport/connect: " + procedure + " replays an Idempotency-Key and the Mux has no Replay store")
 	}
+	if len(rule.Rates) > 0 && m.opt.Limiter == nil {
+		panic("transport/connect: " + procedure + " limits its rate and the Mux has no Limiter")
+	}
 }
 
 func (m *Mux) audit(authed, ctx context.Context, procedure string, start time.Time, req any, err error) {
@@ -210,6 +217,9 @@ func (m *Mux) audit(authed, ctx context.Context, procedure string, start time.Ti
 
 func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h http.Header, req any) (context.Context, context.CancelFunc, error) {
 	ctx, cancel := context.WithTimeout(ctx, rule.TimeoutOr(m.opt.Timeout))
+	if err := rule.ThrottleAddress(ctx, m.opt.Limiter, procedure); err != nil {
+		return nil, cancel, err
+	}
 	ctx, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: procedure, Header: h, Anonymous: rule.Anonymous})
 	if err != nil {
 		return nil, cancel, err
@@ -218,6 +228,9 @@ func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h h
 		ctx = kernel.WithRequest(ctx, kernel.ProtoFields(msg))
 	}
 	p, _ := kernel.PrincipalFrom(ctx)
+	if err := rule.ThrottleCaller(ctx, m.opt.Limiter, procedure, p); err != nil {
+		return ctx, cancel, err
+	}
 	ctx, err = rule.AdmitRequest(ctx, p, m.opt.Policy)
 	return ctx, cancel, err
 }
@@ -273,7 +286,11 @@ func (m *Mux) wire(err error) error {
 		return err
 	}
 	if code, ok := faultCodes[fault.CodeOf(err)]; ok {
-		return connect.NewError(code, err)
+		ce := connect.NewError(code, err)
+		if after, ok := kernel.RetryAfter(err); ok {
+			ce.Meta().Set("Retry-After", strconv.FormatInt(after, 10))
+		}
+		return ce
 	}
 	if m.opt.Wire != nil {
 		if ce := m.opt.Wire(err); ce != nil && ce.Code() != 0 {
@@ -289,5 +306,5 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.ServeHTTP(w, r)
+	h.ServeHTTP(w, r.WithContext(kernel.WithAddress(r.Context(), webreq.Of(r).ClientIP)))
 }
