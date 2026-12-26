@@ -11,14 +11,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 	"time"
 )
 
-// Versions this server speaks, newest first. A client asking for one of these
-// gets it back; anything else is answered with the newest and left to decide.
+// ProtocolVersions are the revisions initialize agrees on, newest first; any other version asked
+// for is answered with the newest.
 var ProtocolVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 // Only bounds the pathological case: a client that closed its pipe has left.
@@ -62,6 +63,7 @@ type Response struct {
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 type Tool struct {
@@ -80,6 +82,8 @@ type serverKey struct{}
 
 type callKey struct{}
 
+type metaKey struct{}
+
 type callRef struct {
 	call *liveCall
 	enc  *json.Encoder // nil for a batched call: its reply is one array, with no room for a notification
@@ -87,6 +91,9 @@ type callRef struct {
 
 // ClientName is self-reported: it names a caller and authorizes nothing.
 func ClientName(ctx context.Context) string {
+	if m, _ := ctx.Value(metaKey{}).(Meta); m.Modern() {
+		return m.Client
+	}
 	s, ok := ctx.Value(serverKey{}).(*Server)
 	if !ok {
 		return ""
@@ -160,6 +167,7 @@ type liveCall struct {
 	cancel  context.CancelFunc
 	token   json.RawMessage // only set when the client asked for progress
 	seq     int
+	dropped bool
 }
 
 func New(opt Options) *Server {
@@ -250,8 +258,17 @@ func (s *Server) serveLine(ctx context.Context, line string, enc *json.Encoder, 
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return s.write(enc, parseError(err))
 	}
+	meta := MetaOf(req.Params)
+	if meta.Modern() && len(req.ID) > 0 {
+		if rerr := meta.Check(versions()); rerr != nil {
+			return s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Error: rerr})
+		}
+		if req.Method != "tools/call" {
+			return s.write(enc, s.handleModern(req))
+		}
+	}
 	if req.Method == "tools/call" {
-		return s.dispatchCall(ctx, req, enc, inflight)
+		return s.dispatchCall(context.WithValue(ctx, metaKey{}, meta), req, enc, inflight)
 	}
 	resp, reply := s.handle(req)
 	if !reply {
@@ -277,6 +294,12 @@ func (s *Server) serveBatch(ctx context.Context, raw []byte, enc *json.Encoder) 
 	}
 	out := make([]Response, 0, len(reqs))
 	for _, req := range reqs {
+		if MetaOf(req.Params).Modern() {
+			if len(req.ID) > 0 {
+				out = append(out, Response{JSONRPC: "2.0", ID: req.ID, Error: &RPCError{Code: codeInvalidRequest, Message: ModernVersion + " has no batches; send one message a line"}})
+			}
+			continue
+		}
 		// Tool calls run inline here, unlike the single-message path: a batch
 		// answers with one array, and that cannot be assembled from replies
 		// wandering in later.
@@ -339,10 +362,15 @@ func (s *Server) handle(req Request) (Response, bool) {
 // client whose keepalive goes unanswered concludes the server died.
 func (s *Server) dispatchCall(ctx context.Context, req Request, enc *json.Encoder, inflight *sync.WaitGroup) error {
 	notification := len(req.ID) == 0
+	meta, _ := ctx.Value(metaKey{}).(Meta)
 	t, arguments, token, err := s.resolveCallMeta(req.Params)
 	if err != nil {
 		if notification {
 			return nil
+		}
+		if bad, ok := errors.AsType[*badArguments](err); ok && meta.Modern() {
+			res := map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": bad.Error()}}}
+			return s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Result: s.answer(meta, res)})
 		}
 		return s.write(enc, Response{
 			JSONRPC: "2.0",
@@ -357,7 +385,7 @@ func (s *Server) dispatchCall(ctx context.Context, req Request, enc *json.Encode
 	// still works while something ahead of it is wedged - which is exactly when
 	// the caller needs to ask what is going on.
 	if t.Direct {
-		return s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Result: s.runCall(ctx, t, arguments)})
+		return s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Result: s.answer(meta, s.runCall(ctx, t, arguments))})
 	}
 	// The slot is taken here, on the read loop, because that is the only place
 	// arrival order still exists; goroutines start in whatever order they like.
@@ -371,7 +399,11 @@ func (s *Server) dispatchCall(ctx context.Context, req Request, enc *json.Encode
 		}
 		callCtx, release := s.beginCall(ctx, req.ID, t, token, enc)
 		defer release()
-		_ = s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Result: s.runCall(callCtx, t, arguments)})
+		result := s.answer(meta, s.runCall(callCtx, t, arguments))
+		if meta.Modern() && s.dropped(req.ID) {
+			return
+		}
+		_ = s.write(enc, Response{JSONRPC: "2.0", ID: req.ID, Result: result})
 	}()
 	return nil
 }
@@ -409,10 +441,43 @@ func (s *Server) cancelCall(params json.RawMessage) {
 	}
 	s.callMu.Lock()
 	call := s.calls[string(p.RequestID)]
+	if call != nil {
+		call.dropped = true
+		call.token = nil
+	}
 	s.callMu.Unlock()
 	if call != nil {
 		call.cancel()
 	}
+}
+
+func (s *Server) dropped(id json.RawMessage) bool {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	call := s.calls[string(id)]
+	return call != nil && call.dropped
+}
+
+type badArguments struct{ error }
+
+func (s *Server) answer(m Meta, result map[string]any) map[string]any {
+	if !m.Modern() {
+		return result
+	}
+	return Complete(result, s.name, s.version)
+}
+
+func (s *Server) handleModern(req Request) Response {
+	resp := Response{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "server/discover":
+		resp.Result = Complete(Cacheable(Discovery(versions()), 0), s.name, s.version)
+	case "tools/list":
+		resp.Result = Complete(Cacheable(map[string]any{"tools": s.toolDescriptors()}, 0), s.name, s.version)
+	default:
+		resp.Error = &RPCError{Code: codeMethodNotFound, Message: "unknown method: " + req.Method}
+	}
+	return resp
 }
 
 func (s *Server) callResponse(ctx context.Context, req Request) (Response, bool) {
@@ -450,7 +515,7 @@ func (s *Server) resolveCallMeta(params json.RawMessage) (Tool, map[string]any, 
 		return Tool{}, nil, nil, fmt.Errorf("unknown tool: %q", p.Name)
 	}
 	if err := CheckArgs(t.Schema, p.Arguments); err != nil {
-		return Tool{}, nil, nil, err
+		return Tool{}, nil, nil, &badArguments{err}
 	}
 	return t, p.Arguments, p.Meta.ProgressToken, nil
 }

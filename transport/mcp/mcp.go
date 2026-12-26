@@ -14,15 +14,20 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/internal/mcpcore"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
 	"github.com/tradalab/scorix/transport/internal/gate"
 	"github.com/tradalab/scorix/transport/rest"
+	"github.com/tradalab/scorix/webreq"
 )
 
-// ProtocolVersions are the MCP revisions this server answers, newest first.
+// ProtocolVersions are the revisions initialize agrees on, newest first. Requests that carry their
+// version in _meta, as 2026-07-28 does, are answered beside them on the same endpoint.
 var ProtocolVersions = []string{"2025-06-18", "2025-03-26"}
+
+const cacheFor = 5 * time.Minute
 
 // Event is one tool call, reported after it ran or was refused.
 type Event struct {
@@ -44,11 +49,16 @@ type Options struct {
 	// Observer sees every tool call; nil sees none.
 	Observer kernel.Observer
 	// Policy answers for every tool whose Rule names a permission.
-	Policy  kernel.Policy
+	Policy kernel.Policy
+	// Limiter counts the calls of every tool whose Rule sets Rates.
+	Limiter kernel.Limiter
 	Name    string
 	Version string
 	// Resource, when set, answers a refused call with where to get a token (RFC 9728).
 	Resource *Resource
+	// Origins are the browser origins that may call, beside Resource.URL's own; a request with
+	// any other Origin header is refused with 403.
+	Origins []string
 }
 
 // Tool describes one rpc to an agent. InputSchema and OutputSchema are JSON Schema.
@@ -90,7 +100,7 @@ func NewMux(opt Options) (*Mux, error) {
 }
 
 // Register serves fn as tool t. It panics when t.Name is registered twice, or when t.Rule
-// names a permission and the Mux has no Policy.
+// needs a Policy or Limiter the Mux lacks.
 func Register[Req, Res any, PReq interface {
 	*Req
 	proto.Message
@@ -105,6 +115,9 @@ func Register[Req, Res any, PReq interface {
 	}
 	if t.Rule.Permission != "" && m.opt.Policy == nil {
 		panic("transport/mcp: tool " + t.Name + " needs " + t.Rule.Permission + " and the Mux has no Policy")
+	}
+	if len(t.Rule.Rates) > 0 && m.opt.Limiter == nil {
+		panic("transport/mcp: tool " + t.Name + " limits its rate and the Mux has no Limiter")
 	}
 	m.tools = append(m.tools, entry{Tool: t,
 		decode: func(args json.RawMessage) (proto.Message, error) {
@@ -127,30 +140,17 @@ func Register[Req, Res any, PReq interface {
 
 type badArguments struct{ error }
 
-type request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
-
-type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-type response struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
-}
+type (
+	request  = mcpcore.Request
+	rpcError = mcpcore.RPCError
+	response = mcpcore.Response
+)
 
 const (
-	codeParse          = -32700
-	codeInvalidRequest = -32600
-	codeMethodNotFound = -32601
-	codeInvalidParams  = -32602
+	codeParse          = mcpcore.CodeParse
+	codeInvalidRequest = mcpcore.CodeInvalidRequest
+	codeMethodNotFound = mcpcore.CodeMethodNotFound
+	codeInvalidParams  = mcpcore.CodeInvalidParams
 	codeInternal       = -32603
 )
 
@@ -160,46 +160,61 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this MCP endpoint takes POST only", http.StatusMethodNotAllowed)
 		return
 	}
+	if origin := r.Header.Get("Origin"); origin != "" && !m.allows(origin) {
+		reply(w, http.StatusForbidden, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "origin " + origin + " may not call this MCP endpoint"}})
+		return
+	}
 	raw, err := gate.ReadBody(r.Body)
 	if err != nil {
-		reply(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{codeInvalidRequest, "the message is too large or unreadable"}})
+		reply(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "the message is too large or unreadable"}})
 		return
 	}
 	var req request
 	if err := json.Unmarshal(raw, &req); err != nil {
-		reply(w, http.StatusBadRequest, response{JSONRPC: "2.0", Error: &rpcError{codeParse, "not a JSON-RPC message: " + err.Error()}})
+		reply(w, http.StatusBadRequest, response{JSONRPC: "2.0", Error: &rpcError{Code: codeParse, Message: "not a JSON-RPC message: " + err.Error()}})
 		return
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
-		reply(w, http.StatusBadRequest, response{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{codeInvalidRequest, "a request needs jsonrpc 2.0 and a method"}})
+		reply(w, http.StatusBadRequest, response{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: codeInvalidRequest, Message: "a request needs jsonrpc 2.0 and a method"}})
 		return
 	}
 	if len(req.ID) == 0 {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	ctx := r.Context()
+	ctx := kernel.WithAddress(r.Context(), webreq.Of(r).ClientIP)
+	r = r.WithContext(ctx)
 	res := response{JSONRPC: "2.0", ID: req.ID}
+	meta := mcpcore.MetaOf(req.Params)
+	header := traced(r.Header, meta)
+	if meta.Modern() || r.Header.Get("MCP-Protocol-Version") == mcpcore.ModernVersion {
+		m.serveModern(w, r, req, meta, header)
+		return
+	}
 	switch req.Method {
 	case "initialize":
 		res.Result = m.initialize(req.Params)
 	case "ping":
 		res.Result = map[string]any{}
 	case "tools/list":
-		if _, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Header: r.Header}); err != nil {
+		if _, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Header: header}); err != nil {
 			m.refuse(w, req.ID, err)
 			return
 		}
 		res.Result = map[string]any{"tools": m.descriptors()}
 	case "tools/call":
-		result, rerr, authErr := m.call(ctx, r.Header, req.Params)
-		if authErr != nil {
-			m.refuse(w, req.ID, authErr)
+		result, err := m.call(ctx, header, req.Params)
+		if bad, ok := errors.AsType[*badCall](err); ok {
+			res.Error = &rpcError{Code: codeInvalidParams, Message: bad.message}
+			break
+		}
+		if err != nil {
+			m.refuse(w, req.ID, err)
 			return
 		}
-		res.Result, res.Error = result, rerr
+		res.Result = result
 	default:
-		res.Error = &rpcError{codeMethodNotFound, "unknown method: " + req.Method}
+		res.Error = &rpcError{Code: codeMethodNotFound, Message: "unknown method: " + req.Method}
 	}
 	reply(w, http.StatusOK, res)
 }
@@ -239,13 +254,24 @@ func (m *Mux) descriptors() []map[string]any {
 	return out
 }
 
-func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (any, *rpcError, error) {
+type badCall struct {
+	message   string
+	arguments bool
+}
+
+func (e *badCall) Error() string { return e.message }
+
+func toolError(text string) map[string]any {
+	return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": text}}}
+}
+
+func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (map[string]any, error) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
-		return nil, &rpcError{codeInvalidParams, "tools/call params: " + err.Error()}, nil
+		return nil, &badCall{message: "tools/call params: " + err.Error()}
 	}
 	var t *entry
 	for i := range m.tools {
@@ -254,7 +280,7 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 		}
 	}
 	if t == nil {
-		return nil, &rpcError{codeInvalidParams, "unknown tool: " + p.Name}, nil
+		return nil, &badCall{message: "unknown tool: " + p.Name}
 	}
 	var err error
 	ctx, done := kernel.Observe(kernel.WithVia(ctx, kernel.ViaMCP), m.opt.Observer, "mcp", kernel.Call{Procedure: t.Procedure, Header: h, Anonymous: t.Rule.Anonymous})
@@ -262,10 +288,14 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 	ctx, cancel := context.WithTimeout(ctx, t.Rule.TimeoutOr(m.opt.Timeout))
 	defer cancel()
 	start := time.Now()
+	if err = t.Rule.ThrottleAddress(ctx, m.opt.Limiter, t.Procedure); err != nil {
+		m.opt.Audit(ctx, Event{Tool: t.Name, Procedure: t.Procedure, Duration: time.Since(start), Err: err})
+		return nil, err
+	}
 	authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: t.Procedure, Header: h, Anonymous: t.Rule.Anonymous})
 	if err != nil {
 		m.opt.Audit(ctx, Event{Tool: t.Name, Procedure: t.Procedure, Duration: time.Since(start), Err: err})
-		return nil, nil, err
+		return nil, err
 	}
 	principal, _ := kernel.PrincipalFrom(authed)
 	var args json.RawMessage
@@ -281,6 +311,9 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 		}
 		args, _ = rest.Marshal(redact.Log(req))
 		authed = kernel.WithRequest(authed, kernel.ProtoFields(req))
+		if err = t.Rule.ThrottleCaller(authed, m.opt.Limiter, t.Procedure, principal); err != nil {
+			return err
+		}
 		if authed, err = t.Rule.AdmitRequest(authed, principal, m.opt.Policy); err != nil {
 			refused = err
 			return err
@@ -291,29 +324,30 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 		return t.Rule.PostFilter(authed, principal, m.opt.Policy, out)
 	}()
 	if bad, ok := errors.AsType[*badArguments](err); ok {
-		return nil, &rpcError{codeInvalidParams, "arguments of " + t.Name + ": " + bad.Error()}, nil
+		return nil, &badCall{message: "arguments of " + t.Name + ": " + bad.Error(), arguments: true}
 	}
 	if code := fault.CodeOf(refused); code == fault.CodeStepUp || code == fault.CodeUnauthenticated {
-		return nil, nil, refused
+		return nil, refused
 	}
 	if err != nil {
-		return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": rest.Message(err)}}}, nil, nil
+		return toolError(rest.Message(err)), nil
 	}
 	body, err := rest.Marshal(redact.Agent(redact.Response(out)))
 	if err != nil {
-		return map[string]any{"isError": true, "content": []map[string]any{{"type": "text", "text": "the result of " + t.Name + " cannot be written as JSON: " + err.Error()}}}, nil, nil
+		return toolError("the result of " + t.Name + " cannot be written as JSON: " + err.Error()), nil
 	}
 	return map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": string(body)}},
 		"structuredContent": json.RawMessage(body),
-	}, nil, nil
+	}, nil
 }
 
 func (m *Mux) refuse(w http.ResponseWriter, id json.RawMessage, err error) {
 	if c := m.challenge(err); c != "" {
 		w.Header().Set("WWW-Authenticate", c)
 	}
-	reply(w, rest.Status(err), response{JSONRPC: "2.0", ID: id, Error: &rpcError{codeInvalidRequest, rest.Message(err)}})
+	rest.SetRetryAfter(w.Header(), err)
+	reply(w, rest.Status(err), response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: codeInvalidRequest, Message: rest.Message(err)}})
 }
 
 func reply(w http.ResponseWriter, status int, res response) {
@@ -323,9 +357,9 @@ func reply(w http.ResponseWriter, status int, res response) {
 	body, err := json.Marshal(res)
 	if err != nil {
 		status = http.StatusInternalServerError
-		body, _ = json.Marshal(response{JSONRPC: "2.0", ID: res.ID, Error: &rpcError{codeInternal, "the reply cannot be written as JSON: " + err.Error()}})
+		body, _ = json.Marshal(response{JSONRPC: "2.0", ID: res.ID, Error: &rpcError{Code: codeInternal, Message: "the reply cannot be written as JSON: " + err.Error()}})
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(body)
+	_, _ = w.Write(body)
 }
