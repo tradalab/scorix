@@ -78,24 +78,22 @@ func (r Rule) ThrottleAddress(ctx context.Context, lim Limiter, procedure string
 
 // ThrottleCaller applies every rate ThrottleAddress did not; a transport calls it once p is known.
 func (r Rule) ThrottleCaller(ctx context.Context, lim Limiter, procedure string, p Principal) error {
-	ip := AddressFrom(ctx)
-	caller := callerKey(ctx, p)
-	if p.Kind == Anonymous && ip != "" {
-		caller = "address " + ip
-	}
 	return r.throttle(ctx, lim, procedure, func(per RatePer) (string, bool) {
-		switch per {
-		case PerAll:
-			return "all", true
-		case PerAddress:
-			return caller, ip == ""
-		case PerTenant:
-			if t := TenantFrom(ctx); t != "" {
-				return "tenant " + t, true
-			}
-		}
-		return caller, true
+		return sharer(ctx, p, per), per != PerAddress || AddressFrom(ctx) == ""
 	})
+}
+
+func sharer(ctx context.Context, p Principal, per RatePer) string {
+	ip, tenant := AddressFrom(ctx), TenantFrom(ctx)
+	switch {
+	case per == PerAll:
+		return "all"
+	case per == PerTenant && tenant != "":
+		return "tenant " + tenant
+	case ip != "" && (per == PerAddress || p.Kind == Anonymous):
+		return "address " + ip
+	}
+	return callerKey(ctx, p)
 }
 
 func callerKey(ctx context.Context, p Principal) string {

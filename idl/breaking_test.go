@@ -268,6 +268,10 @@ func TestOnlyATighterRateBreaksACaller(t *testing.T) {
 		"fewer":         {minute, at(`rate: { calls: 30 window: "1m" per: CALLER }`), true},
 		"more":          {minute, at(`rate: { calls: 90 window: "1m" per: CALLER }`), false},
 		"a longer wait": {minute, at(`rate: { calls: 60 window: "1h" per: CALLER }`), true},
+		"a new cap":     {minute, at(`rate: { calls: 60 window: "1m" per: CALLER } in_flight: { calls: 2 per: CALLER }`), true},
+		"a wider cap":   {at(`in_flight: { calls: 2 per: CALLER }`), at(`in_flight: { calls: 3 per: CALLER }`), false},
+		"a tighter cap": {at(`in_flight: { calls: 2 per: CALLER }`), at(`in_flight: { calls: 1 per: CALLER }`), true},
+		"background":    {breakBase, at(`background: true`), false},
 		"per everyone":  {minute, at(`rate: { calls: 60 window: "1m" per: ALL }`), true},
 	} {
 		found, err := Breaking("app.proto", c.before, c.after)

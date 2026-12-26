@@ -118,7 +118,7 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 				"200":     map[string]any{"description": "OK", "content": map[string]any{"application/json": map[string]any{"schema": ref(rpc.ResponseType)}}},
 				"default": map[string]any{"description": "The call failed or was refused"},
 			}
-			if len(rpc.Rates) > 0 {
+			if len(rpc.Rates)+len(rpc.Caps) > 0 {
 				responses["429"] = map[string]any{"description": "Too many calls; try again after Retry-After seconds", "headers": map[string]any{"Retry-After": map[string]any{"schema": map[string]any{"type": "integer"}}}}
 			}
 			op := map[string]any{

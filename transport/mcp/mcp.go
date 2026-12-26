@@ -52,8 +52,10 @@ type Options struct {
 	Policy kernel.Policy
 	// Limiter counts the calls of every tool whose Rule sets Rates.
 	Limiter kernel.Limiter
-	Name    string
-	Version string
+	// InFlight counts the running calls of every tool whose Rule sets Caps; nil counts this Mux's own.
+	InFlight kernel.InFlight
+	Name     string
+	Version  string
 	// Resource, when set, answers a refused call with where to get a token (RFC 9728).
 	Resource *Resource
 	// Origins are the browser origins that may call, beside Resource.URL's own; a request with
@@ -95,6 +97,9 @@ func NewMux(opt Options) (*Mux, error) {
 		return nil, errors.New("transport/mcp: Options.Audit is required")
 	case opt.Resource != nil && !absolute(opt.Resource.URL):
 		return nil, errors.New("transport/mcp: Options.Resource.URL must be an absolute https or http URL")
+	}
+	if opt.InFlight == nil {
+		opt.InFlight = kernel.NewMemoryInFlight()
 	}
 	return &Mux{opt: opt}, nil
 }
@@ -318,6 +323,11 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 			refused = err
 			return err
 		}
+		release, err := t.Rule.Hold(authed, m.opt.InFlight, t.Procedure, principal)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if out, err = t.run(authed, req); err != nil {
 			return err
 		}

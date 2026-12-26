@@ -132,6 +132,16 @@ func ruleText(rpc idl.RPC, pkg string) string {
 		}
 		parts = append(parts, "Rates: []"+pkg+".Rate{"+strings.Join(rates, ", ")+"}")
 	}
+	if len(rpc.Caps) > 0 {
+		var caps []string
+		for _, c := range rpc.Caps {
+			caps = append(caps, fmt.Sprintf("{Calls: %d, Per: %q}", c.Calls, c.Per))
+		}
+		parts = append(parts, "Caps: []"+pkg+".Cap{"+strings.Join(caps, ", ")+"}")
+	}
+	if rpc.Background {
+		parts = append(parts, "Background: true")
+	}
 	return pkg + ".Rule{" + strings.Join(parts, ", ") + "}"
 }
 

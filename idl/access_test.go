@@ -80,6 +80,25 @@ func TestARateIsReadAndOneThatCannotHoldIsRefused(t *testing.T) {
 	}
 }
 
+func TestACapAndBackgroundAreReadAndWhatCannotHoldIsRefused(t *testing.T) {
+	got := parsed(t, `service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { in_flight: { calls: 2 per: CALLER } background: true }; } }`)["Do"]
+	if want := []Cap{{2, "caller"}}; !reflect.DeepEqual(got.Caps, want) || !got.Background {
+		t.Errorf("caps = %+v, background = %v", got.Caps, got.Background)
+	}
+	for name, c := range map[string]struct{ opt, event, want string }{
+		"no calls":       {`in_flight: { per: ALL }`, "", "calls above 0"},
+		"no per":         {`in_flight: { calls: 1 }`, "", "needs per"},
+		"anonymous":      {`anonymous: true in_flight: { calls: 1 per: TENANT }`, "", "use ADDRESS"},
+		"the same twice": {`in_flight: { calls: 1 per: ALL } in_flight: { calls: 2 per: ALL }`, "", "keep the smaller"},
+		"an event":       {`background: true`, `option (scorix.v1.event) = { direction: IN };`, "no reply to refuse with"},
+	} {
+		svc := "service S { rpc Do (Req) returns (Empty) { option (scorix.v1.rpc) = { " + c.opt + " }; " + c.event + " } }"
+		if _, err := Parse("app.proto", traitHead+svc); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 const rolesHead = `syntax = "proto3";
 package acme;
 import "scorix/v1/annotations.proto";

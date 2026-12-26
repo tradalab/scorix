@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tradalab/scorix/kernel"
+	"github.com/tradalab/scorix/transport/internal/testpb"
 )
 
 const modernMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"probe","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
@@ -182,4 +183,41 @@ func TestAToolOverItsRateAnswersAToolErrorAndIsAudited(t *testing.T) {
 		}
 	}()
 	Register(bare, limited, echo)
+}
+
+func TestAToolOverItsInFlightCapAnswersAToolErrorUntilTheRunningCallEnds(t *testing.T) {
+	a := &audit{}
+	m, err := NewMux(Options{Auth: ana, Timeout: 10 * time.Second, Audit: a.record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, finish := make(chan struct{}, 1), make(chan struct{})
+	capped := thing
+	capped.Rule = kernel.Rule{Caps: []kernel.Cap{{Calls: 1, Per: kernel.PerCaller}}}
+	Register(m, capped, func(ctx context.Context, in *testpb.Thing) (*testpb.Thing, error) {
+		started <- struct{}{}
+		<-finish
+		return echo(ctx, in)
+	})
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	first := make(chan map[string]any, 1)
+	go func() {
+		_, out := post(t, srv, "ana", call("things_get", `{}`))
+		first <- out
+	}()
+	<-started
+	_, out := post(t, srv, "ana", call("things_get", `{}`))
+	res, _ := out["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(fmt.Sprint(res["content"]), "already running") {
+		t.Errorf("a second call while the first runs = %v", out)
+	}
+	close(finish)
+	if res, _ := (<-first)["result"].(map[string]any); res["isError"] == true {
+		t.Errorf("the running call = %v", res)
+	}
+	_, out = post(t, srv, "ana", call("things_get", `{}`))
+	if res, _ := out["result"].(map[string]any); res["isError"] == true {
+		t.Errorf("a call after the first ended = %v", out)
+	}
 }

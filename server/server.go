@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -33,8 +34,9 @@ type Options struct {
 	Log *slog.Logger
 	// Grace is how long Run waits for calls in flight once ctx ends; zero means 10s.
 	Grace time.Duration
-	// MaxInFlight caps the calls served at once across every Mount; the next one gets 503,
-	// which Connect and gRPC clients read as unavailable. Zero means no cap; healthz is never shed.
+	// MaxInFlight caps the calls served at once across every Mount; the next one gets 503, which
+	// Connect and gRPC clients read as unavailable. A background rpc is refused once three quarters
+	// are taken. Zero means no cap; healthz is never shed.
 	MaxInFlight int
 	// TLS serves HTTP/1.1 and HTTP/2 over TLS with these certificates instead of cleartext
 	// HTTP/2; nil serves cleartext, for a mesh or ingress that terminates TLS in front.
@@ -86,6 +88,7 @@ func (s *Server) handle(pattern string, h http.Handler) {
 
 // Mount serves h for every path under prefix, for example "/shorten.Rpc/". Each outer wraps it
 // outside shedding, the first outermost, so a CORS outer still answers a preflight and labels a shed 503.
+// Calls that h's own Background(*http.Request) bool names, as the connect and rest Muxes have it, are shed first.
 func (s *Server) Mount(prefix string, h http.Handler, outer ...func(http.Handler) http.Handler) {
 	h = s.shed(h)
 	for i := len(outer) - 1; i >= 0; i-- {
@@ -153,8 +156,18 @@ func (s *Server) shed(h http.Handler) http.Handler {
 	if s.slots == nil && s.load == nil {
 		return h
 	}
+	marked, _ := h.(interface{ Background(*http.Request) bool })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		background := marked != nil && marked.Background(r)
+		if background && s.slots != nil && len(s.slots) >= max(cap(s.slots)*3/4, 1) {
+			s.refuse(w, r, "the server keeps its last places for calls someone is waiting for")
+			return
+		}
 		if s.load != nil && s.cpuOn.Load() {
+			if background && s.load.hot(s.load.now()) {
+				s.refuse(w, r, "the server is out of CPU")
+				return
+			}
 			if streams(r) {
 				if !s.load.admit(s.load.now()) {
 					s.refuse(w, r, "the server is out of CPU")
@@ -285,6 +298,15 @@ func (r *recorder) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Hijack is for a WebSocket upgrade, whose library does not look behind Unwrap.
+func (r *recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil {
+		r.status = http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
 }
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }

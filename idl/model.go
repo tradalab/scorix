@@ -161,6 +161,10 @@ type RPC struct {
 	FilterInHandler bool
 	// Rates bound how often the rpc is called.
 	Rates []Rate
+	// Caps bound how many calls of the rpc run at once.
+	Caps []Cap
+	// Background marks work nobody is waiting for, refused first when the service sheds load.
+	Background bool
 
 	// List is nil for an rpc that does not page.
 	List *List
@@ -180,6 +184,12 @@ type Rate struct {
 	Calls  int
 	Window time.Duration
 	Per    string
+}
+
+// Cap is one (scorix.v1.rpc) in_flight; Per is as in Rate.
+type Cap struct {
+	Calls int
+	Per   string
 }
 
 // List is an rpc's (scorix.v1.list) option.

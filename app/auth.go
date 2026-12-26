@@ -153,6 +153,12 @@ func (a *App) gate(ctx context.Context, name string, data json.RawMessage, run f
 		err = a.stepUpHint(ctx, err)
 	}
 	if err == nil {
+		var release func()
+		if release, err = rule.Hold(ctx, a.running, name, p); err == nil {
+			defer release()
+		}
+	}
+	if err == nil {
 		if f, planned := kernel.FilterFrom(ctx); planned && f.Kind == kernel.FilterCheck && rule.ResourceList != "" && !rule.FilterInHandler {
 			admitted := ctx
 			ctx = withPostFilter(ctx, func(res any) error { return rule.PostFilter(admitted, p, pol, res) })

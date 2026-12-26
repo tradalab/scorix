@@ -449,6 +449,9 @@ func contract(svc string, md protoreflect.MethodDescriptor, rpc *RPC) error {
 	if err := rates(where, rule, rpc); err != nil {
 		return err
 	}
+	if err := caps(where, rule, rpc); err != nil {
+		return err
+	}
 	if rpc.IsEvent && rpc.EventDir == "in" {
 		if err := inEventRule(where, *rpc); err != nil {
 			return err
@@ -491,6 +494,28 @@ func rates(where string, rule *scorixpb.Rpc, rpc *RPC) error {
 			return fmt.Errorf("%s has two rates per %s every %s; keep the smaller", where, r.GetPer(), window)
 		}
 		rpc.Rates = append(rpc.Rates, Rate{Calls: int(r.GetCalls()), Window: window, Per: per})
+	}
+	return nil
+}
+
+func caps(where string, rule *scorixpb.Rpc, rpc *RPC) error {
+	if rpc.IsEvent && (rule.GetBackground() || len(rule.GetInFlight()) > 0) {
+		return fmt.Errorf("%s sets (scorix.v1.rpc) in_flight or background on an event, which has no reply to refuse with; drop it", where)
+	}
+	rpc.Background = rule.GetBackground()
+	for _, c := range rule.GetInFlight() {
+		per := perNames[c.GetPer()]
+		switch {
+		case c.GetCalls() <= 0:
+			return fmt.Errorf("%s (scorix.v1.rpc) in_flight needs calls above 0", where)
+		case per == "":
+			return fmt.Errorf("%s (scorix.v1.rpc) in_flight needs per: CALLER, TENANT, ADDRESS or ALL", where)
+		case rpc.Anonymous && (per == "caller" || per == "tenant"):
+			return fmt.Errorf("%s caps the calls in flight per %s but takes anonymous callers, who have neither; use ADDRESS", where, c.GetPer())
+		case slices.ContainsFunc(rpc.Caps, func(o Cap) bool { return o.Per == per }):
+			return fmt.Errorf("%s has two in_flight caps per %s; keep the smaller", where, c.GetPer())
+		}
+		rpc.Caps = append(rpc.Caps, Cap{Calls: int(c.GetCalls()), Per: per})
 	}
 	return nil
 }

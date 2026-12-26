@@ -604,6 +604,16 @@ func TestGenerateServerCarriesRatesIntoTheRuleAndTheOpenAPI(t *testing.T) {
 	}
 }
 
+func TestGenerateServerCarriesCapsAndBackgroundIntoTheRule(t *testing.T) {
+	src, err := genServer(t, strings.Replace(httpServerProto, `timeout: "3s"`, `timeout: "3s" in_flight: { calls: 2 per: CALLER } background: true`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `Caps: []kernel.Cap{{Calls: 2, Per: "caller"}}, Background: true}`; strings.Count(src, want) != 2 {
+		t.Fatalf("generated file has %q %d times, want it on the rpc and its route:\n%s", want, strings.Count(src, want), src)
+	}
+}
+
 func TestGenerateServerCarriesTheCallerContractIntoTheRule(t *testing.T) {
 	proto := strings.NewReplacer("package acme.links;\n", "package acme.links;\nimport \"scorix/v1/annotations.proto\";\n",
 		"rpc Put (Req) returns (Res);", `rpc Put (Req) returns (Res) { option (scorix.v1.rpc) = { effect: DESTRUCTIVE acr: "mfa" agent: AGENT_CONFIRM audit: false }; }`,

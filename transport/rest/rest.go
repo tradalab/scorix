@@ -41,6 +41,8 @@ type Options struct {
 	// Limiter counts the calls of every route whose Rule sets Rates; share the Connect Mux's so a
 	// caller has one count whichever transport it takes.
 	Limiter kernel.Limiter
+	// InFlight counts the running calls of every route whose Rule sets Caps; nil counts this Mux's own.
+	InFlight kernel.InFlight
 	// Audit records every call to a route whose Rule sets Audit.
 	Audit kernel.Auditor
 	// Observer sees every call, audited or not; nil sees none.
@@ -48,8 +50,9 @@ type Options struct {
 }
 
 type Mux struct {
-	opt Options
-	mux *http.ServeMux
+	opt        Options
+	mux        *http.ServeMux
+	background map[string]bool
 }
 
 func NewMux(opt Options) (*Mux, error) {
@@ -62,7 +65,10 @@ func NewMux(opt Options) (*Mux, error) {
 	if opt.WriteError == nil {
 		opt.WriteError = writeError
 	}
-	return &Mux{opt: opt, mux: http.NewServeMux()}, nil
+	if opt.InFlight == nil {
+		opt.InFlight = kernel.NewMemoryInFlight()
+	}
+	return &Mux{opt: opt, mux: http.NewServeMux(), background: map[string]bool{}}, nil
 }
 
 // Route is one REST binding, as generated from an rpc's (scorix.v1.http) option.
@@ -99,6 +105,7 @@ func Handle[Req, Res any, PReq interface {
 	if len(r.Rule.Rates) > 0 && m.opt.Limiter == nil {
 		panic("transport/rest: " + r.Method + " " + r.Path + " limits its rate and the Mux has no Limiter")
 	}
+	m.background[r.Method+" "+r.Path] = r.Rule.Background
 	m.mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, hr *http.Request) {
 		var err error
 		ctx, done := kernel.Observe(kernel.WithVia(hr.Context(), kernel.ViaREST), m.opt.Observer, "rest", kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
@@ -144,6 +151,12 @@ func Handle[Req, Res any, PReq interface {
 			m.opt.WriteError(w, hr, err)
 			return
 		}
+		release, err := r.Rule.Hold(ctx, m.opt.InFlight, r.Procedure, p)
+		if err != nil {
+			m.opt.WriteError(w, hr, err)
+			return
+		}
+		defer release()
 		run := fn
 		if key := hr.Header.Get("Idempotency-Key"); r.Rule.Replay && key != "" {
 			run = func(ctx context.Context, in *Req) (*Res, error) {
@@ -167,6 +180,12 @@ func Handle[Req, Res any, PReq interface {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write(body)
 	})
+}
+
+// Background says r calls a route whose Rule is Background; server.Server asks before shedding.
+func (m *Mux) Background(r *http.Request) bool {
+	_, pattern := m.mux.Handler(r)
+	return m.background[pattern]
 }
 
 func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) { m.mux.ServeHTTP(w, r) }

@@ -35,6 +35,9 @@ type Options struct {
 	Replay kernel.ReplayStore
 	// Limiter counts the calls of every procedure whose Rule sets Rates.
 	Limiter kernel.Limiter
+	// InFlight counts the running calls of every procedure whose Rule sets Caps; nil counts this
+	// Mux's own.
+	InFlight kernel.InFlight
 	// Audit records every call to a procedure whose Rule sets Audit.
 	Audit kernel.Auditor
 	// Observer sees every call, audited or not; nil sees none.
@@ -45,8 +48,10 @@ type Options struct {
 }
 
 type Mux struct {
-	opt    Options
-	routes map[string]http.Handler
+	opt        Options
+	routes     map[string]http.Handler
+	kinds      map[string]connect.StreamType
+	background map[string]bool
 }
 
 func NewMux(opt Options) (*Mux, error) {
@@ -59,13 +64,16 @@ func NewMux(opt Options) (*Mux, error) {
 	if opt.ReadMaxBytes == 0 {
 		opt.ReadMaxBytes = gate.MaxBody
 	}
-	return &Mux{opt: opt, routes: map[string]http.Handler{}}, nil
+	if opt.InFlight == nil {
+		opt.InFlight = kernel.NewMemoryInFlight()
+	}
+	return &Mux{opt: opt, routes: map[string]http.Handler{}, kinds: map[string]connect.StreamType{}, background: map[string]bool{}}, nil
 }
 
 // Unary registers fn under procedure ("/pkg.Service/Method") with its contract rule. It panics
 // when procedure is registered twice, or rule needs a Policy, Audit, Replay store or Limiter the Mux lacks.
 func Unary[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(context.Context, *Req) (*Res, error)) {
-	m.claim(procedure, rule)
+	m.claim(procedure, rule, connect.StreamTypeUnary)
 	m.routes[procedure] = connect.NewUnaryHandler(procedure, func(ctx context.Context, req *connect.Request[Req]) (*connect.Response[Res], error) {
 		var out *Res
 		err := m.serve(ctx, procedure, rule, req.Header(), req.Msg, func(ctx context.Context) (err error) {
@@ -97,7 +105,7 @@ func Unary[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(con
 // send, under the same gates and rule as Unary. The rule's timeout bounds the whole stream;
 // send fails once the caller has gone, and fn's error ends the stream with its code.
 func ServerStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(ctx context.Context, req *Req, send func(*Res) error) error) {
-	m.claim(procedure, rule)
+	m.claim(procedure, rule, connect.StreamTypeServer)
 	m.routes[procedure] = connect.NewServerStreamHandler(procedure, func(ctx context.Context, req *connect.Request[Req], st *connect.ServerStream[Res]) error {
 		return m.serve(ctx, procedure, rule, req.Header(), req.Msg, func(ctx context.Context) error {
 			return fn(ctx, req.Msg, func(res *Res) error {
@@ -113,7 +121,7 @@ func ServerStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn f
 // ClientStream registers fn, which reads any number of messages through recv and answers once,
 // under the same gates and rule as Unary. recv returns io.EOF after the caller's last message.
 func ClientStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(ctx context.Context, recv func() (*Req, error)) (*Res, error)) {
-	m.claim(procedure, rule)
+	m.claim(procedure, rule, connect.StreamTypeClient)
 	m.routes[procedure] = connect.NewClientStreamHandler(procedure, func(ctx context.Context, st *connect.ClientStream[Req]) (*connect.Response[Res], error) {
 		var out *Res
 		err := m.serve(ctx, procedure, rule, st.RequestHeader(), nil, func(ctx context.Context) (err error) {
@@ -142,7 +150,7 @@ func ClientStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn f
 // the same gates and rule as Unary. It needs HTTP/2 end to end; recv returns io.EOF after the
 // caller's last message, and neither may be used once fn has returned.
 func BidiStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn func(ctx context.Context, recv func() (*Req, error), send func(*Res) error) error) {
-	m.claim(procedure, rule)
+	m.claim(procedure, rule, connect.StreamTypeBidi)
 	m.routes[procedure] = connect.NewBidiStreamHandler(procedure, func(ctx context.Context, st *connect.BidiStream[Req, Res]) error {
 		return m.serve(ctx, procedure, rule, st.RequestHeader(), nil, func(ctx context.Context) error {
 			return fn(ctx, st.Receive, func(res *Res) error {
@@ -185,7 +193,7 @@ func Settle(done func(error), err *error) {
 
 func (m *Mux) limit() connect.HandlerOption { return connect.WithReadMaxBytes(m.opt.ReadMaxBytes) }
 
-func (m *Mux) claim(procedure string, rule kernel.Rule) {
+func (m *Mux) claim(procedure string, rule kernel.Rule, kind connect.StreamType) {
 	if _, dup := m.routes[procedure]; dup {
 		panic("transport/connect: " + procedure + " registered twice")
 	}
@@ -201,6 +209,7 @@ func (m *Mux) claim(procedure string, rule kernel.Rule) {
 	if len(rule.Rates) > 0 && m.opt.Limiter == nil {
 		panic("transport/connect: " + procedure + " limits its rate and the Mux has no Limiter")
 	}
+	m.kinds[procedure], m.background[procedure] = kind, rule.Background
 }
 
 func (m *Mux) audit(authed, ctx context.Context, procedure string, start time.Time, req any, err error) {
@@ -231,8 +240,14 @@ func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h h
 	if err := rule.ThrottleCaller(ctx, m.opt.Limiter, procedure, p); err != nil {
 		return ctx, cancel, err
 	}
-	ctx, err = rule.AdmitRequest(ctx, p, m.opt.Policy)
-	return ctx, cancel, err
+	if ctx, err = rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
+		return ctx, cancel, err
+	}
+	release, err := rule.Hold(ctx, m.opt.InFlight, procedure, p)
+	if err != nil {
+		return ctx, cancel, err
+	}
+	return ctx, func() { release(); cancel() }, nil
 }
 
 func (m *Mux) postFilter(ctx context.Context, rule kernel.Rule, res any) error {
@@ -299,6 +314,15 @@ func (m *Mux) wire(err error) error {
 	}
 	return err
 }
+
+// Kind is how procedure streams; false when nothing is registered under it.
+func (m *Mux) Kind(procedure string) (connect.StreamType, bool) {
+	kind, ok := m.kinds[procedure]
+	return kind, ok
+}
+
+// Background says r calls a procedure whose Rule is Background; server.Server asks before shedding.
+func (m *Mux) Background(r *http.Request) bool { return m.background[r.URL.Path] }
 
 func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h, ok := m.routes[r.URL.Path]

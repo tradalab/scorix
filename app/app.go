@@ -105,6 +105,7 @@ type App struct {
 	lock    *appLock
 	reg     *ipc.Registry
 	limiter kernel.Limiter
+	running kernel.InFlight
 	opts    Options
 	schemes map[string]fs.FS
 	ready   []func(*App)
@@ -237,6 +238,7 @@ func New(opts Options) (*App, error) {
 	a := &App{
 		reg:     ipc.NewRegistry(),
 		limiter: kernel.NewMemoryLimiter(),
+		running: kernel.NewMemoryInFlight(),
 		opts:    opts,
 		schemes: map[string]fs.FS{},
 		senders: map[int]*senderChan{},

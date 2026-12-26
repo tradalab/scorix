@@ -159,11 +159,20 @@ func (s *shedder) capacity(now time.Time) (float64, bool) {
 	return float64(maxPass) * float64(time.Second/bucketWidth) * minRT.Seconds(), true
 }
 
+func (s *shedder) over(now time.Time) bool {
+	return s.cpu() > s.threshold || (!s.dropped.IsZero() && now.Sub(s.dropped) < coolOff)
+}
+
+func (s *shedder) hot(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.over(now)
+}
+
 func (s *shedder) admit(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	hot := s.cpu() > s.threshold || (!s.dropped.IsZero() && now.Sub(s.dropped) < coolOff)
-	if hot {
+	if s.over(now) {
 		if limit, known := s.capacity(now); known && float64(s.inflight.Load()) >= max(limit, 1) {
 			s.dropped = now
 			return false

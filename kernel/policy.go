@@ -63,6 +63,10 @@ type Rule struct {
 	FilterInHandler bool
 	// Rates bound how often the procedure is called; a transport counts them in its Limiter.
 	Rates []Rate
+	// Caps bound how many calls of the procedure run at once; a transport counts them in its InFlight.
+	Caps []Cap
+	// Background marks work nobody is waiting for; a server that sheds load refuses it first.
+	Background bool
 }
 
 func (r Rule) admitCaller(ctx context.Context, p Principal) error {

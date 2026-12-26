@@ -102,6 +102,18 @@ message Rpc {
   // rate bounds how often the rpc is called, such as {calls: 60, window: "1m", per: CALLER}. Every
   // entry holds; a call over one is refused with 429 and Retry-After.
   repeated Rate rate = 14;
+  // in_flight bounds how many calls run at once, such as {calls: 2, per: CALLER}; a stream counts
+  // until it ends. Each process counts alone unless the service shares one InFlight. Every entry holds; a call over one is refused with 429.
+  repeated Cap in_flight = 15;
+  // background is work nobody is waiting for: a service that sheds load refuses it first.
+  bool background = 16;
+}
+
+// Cap lets that many calls run at once.
+message Cap {
+  int32 calls = 1;
+  // per is who shares the count; ADDRESS is counted after sign-in here.
+  Rate.Per per = 2;
 }
 
 // Rate lets calls through at once and then that many every window, evenly spread.

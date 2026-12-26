@@ -342,6 +342,11 @@ func (d *diff) contracts(before, after File) {
 					d.add(Contract, where, "takes %d calls every %s per %s now, so a caller that sends more is refused with 429", rate.Calls, rate.Window, rate.Per)
 				}
 			}
+			for _, c := range n.Caps {
+				if !slices.ContainsFunc(o.Caps, func(was Cap) bool { return was.Per == c.Per && was.Calls <= c.Calls }) {
+					d.add(Contract, where, "runs %d calls at once per %s now, so a caller with more is refused with 429", c.Calls, c.Per)
+				}
+			}
 			if on, nn := agentRank(o), agentRank(n); nn > on {
 				d.add(Contract, where, "lets an agent do less now: %s, was %s", agentWords[nn], agentWords[on])
 			}
