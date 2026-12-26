@@ -23,15 +23,14 @@ shell-build:
 shell-dev:
 	cd shell && pnpm dev
 
-run:
-	go run . -mode=desktop -assets=shell/dist
+run: build
+	./dist/{{ .Name }}
 
-run-web:
-	go run . -mode=web -assets=shell/dist
+run-web: build
+	./dist/{{ .Name }} -mode=web
 
 build:
-	cd shell && pnpm build
-	go build -o dist/{{ .Name }} .
+	$(SCORIX_CLI) build -o dist/{{ .Name }}
 
 # Neither half may write: a lint that runs `eslint --fix` passes on code nobody committed.
 lint:
@@ -41,4 +40,8 @@ lint:
 test:
 	$(SCORIX_CLI) test
 
-.PHONY: gen gen-force dev shell-build shell-dev run run-web build lint test
+# Everything a change has to pass, in one run.
+check:
+	$(SCORIX_CLI) check
+
+.PHONY: gen gen-force dev shell-build shell-dev run run-web build lint test check

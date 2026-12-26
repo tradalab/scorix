@@ -81,6 +81,10 @@ func initProject(ctx context.Context, opt InitOptions, res *InitResult) error {
 		return err
 	}
 
+	if _, err := writeGeneratedFile(agentSkillFile(root)); err != nil {
+		return err
+	}
+
 	if err := res.Keys.writeAptPublic(root); err != nil {
 		return err
 	}
@@ -147,6 +151,11 @@ func initProject(ctx context.Context, opt InitOptions, res *InitResult) error {
 	}); err != nil {
 		fmt.Printf("warning: initial generate proto failed: %v\n", err)
 		incomplete = append(incomplete, "handlers and types are missing: run `scorix generate proto`")
+	}
+
+	if err := GenerateModel(ctx, GenerateModelOptions{Dir: root}); err != nil {
+		fmt.Printf("warning: initial generate model failed: %v\n", err)
+		incomplete = append(incomplete, "models are missing: run `scorix generate model`")
 	}
 
 	fmt.Println("==> Running go mod tidy...")

@@ -11,6 +11,7 @@ const (
 	GoHandler    = "static/go/handler.go.tpl"
 	GoEvents     = "static/go/events.go.tpl"
 	GoLogic      = "static/go/logic.go.tpl"
+	AgentSkill   = "static/codegen/agent/SKILL.md"
 	GoMain       = "static/go/main.go.tpl"
 	GoSvc        = "static/go/svc.go.tpl"
 	GoTypes      = "static/go/types.go.tpl"

@@ -250,12 +250,24 @@ func generateProto(ctx context.Context, opt GenerateProtoOptions, res *GenerateR
 		})
 	}
 
+	if _, statErr := os.Stat(agentSkillPath(root)); statErr == nil {
+		writes = append(writes, agentSkillFile(root))
+	}
+
 	if opt.Check {
 		fmt.Printf("==> Checking generated code against %s\n", protoPath)
 	} else {
 		fmt.Printf("==> Generating Scorix code from %s\n", protoPath)
 	}
 	return emitGenerated(ctx, root, opt.Check, res, writes)
+}
+
+func agentSkillPath(root string) string {
+	return filepath.Join(root, ".claude", "skills", "scorix", "SKILL.md")
+}
+
+func agentSkillFile(root string) generatedFile {
+	return generatedFile{Path: agentSkillPath(root), Template: mustRead(template.AgentSkill), Force: true}
 }
 
 func emitGenerated(ctx context.Context, root string, check bool, res *GenerateResult, writes []generatedFile) error {
