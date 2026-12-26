@@ -244,7 +244,8 @@ func compileErrors(stderr string) []BuildDiagnostic {
 			pkg = strings.Trim(name, "[]")
 			continue
 		}
-		if d := parseGoDiagnostic(pkg, strings.TrimPrefix(line, "vet: ")); strings.HasSuffix(d.File, ".go") {
+		line = strings.TrimPrefix(strings.TrimPrefix(line, "vet: "), "vet.exe: ")
+		if d := parseGoDiagnostic(pkg, line); strings.HasSuffix(d.File, ".go") {
 			found = append(found, d)
 		}
 	}

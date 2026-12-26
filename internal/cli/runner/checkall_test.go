@@ -128,9 +128,9 @@ func TestCheckAnswersOneDocumentAndRefusesAFolderWithNoApp(t *testing.T) {
 	}
 }
 
-func TestCompileErrorsReadsBothShapesVetPrints(t *testing.T) {
-	got := compileErrors("# fixture/a\nvet: ./a.go:3:9: undefined: x\n# fixture/b\n# [fixture/b]\ninternal/b.go:38:19: unknown field ID\nexit status 1\n")
-	if len(got) != 2 || got[0].Line != 3 || got[1].Package != "fixture/b" || got[1].Line != 38 {
+func TestCompileErrorsReadsEveryShapeVetPrintsOnWindowsToo(t *testing.T) {
+	got := compileErrors("# fixture/a\nvet: ./a.go:3:9: undefined: x\n# fixture/b\n# [fixture/b]\ninternal/b.go:38:19: unknown field ID\n# fixture/c\nvet.exe: ./c.go:7:2: undefined: y\nexit status 1\n")
+	if len(got) != 3 || got[0].Line != 3 || got[1].Package != "fixture/b" || got[1].Line != 38 || got[2].File != "c.go" || got[2].Line != 7 {
 		t.Errorf("got %+v", got)
 	}
 }
