@@ -93,10 +93,12 @@ public final class Scorix {
     private func observeLifecycle() {
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.controller.cover()
             self?.core.goLifecycle(Life.background)
             self?.core.allPlugins.forEach { $0.onStop() }
         }
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.controller.uncover()
             self?.core.goLifecycle(Life.foreground)
             self?.core.allPlugins.forEach { $0.onStart() }
         }
@@ -111,6 +113,7 @@ public final class ScorixViewController: UIViewController, PageSurface, WKScript
     private(set) var webView: WKWebView?
     private var spec: WindowSpec?
     private var theme = "system"
+    private var curtain: UIView?
     private var running = Set<ObjectIdentifier>()
 
     public override func viewDidLoad() {
@@ -177,6 +180,20 @@ public final class ScorixViewController: UIViewController, PageSurface, WKScript
     }
 
     func finish() {}
+
+    func cover() {
+        guard spec?.secure == true, curtain == nil else { return }
+        let v = UIView(frame: view.bounds)
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.backgroundColor = .systemBackground
+        view.addSubview(v)
+        curtain = v
+    }
+
+    func uncover() {
+        curtain?.removeFromSuperview()
+        curtain = nil
+    }
 
     private func applyTheme() {
         let style: UIUserInterfaceStyle
