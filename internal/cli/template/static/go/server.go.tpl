@@ -149,6 +149,11 @@ func (x {{ lowerFirst $svc.Name }}Client) {{ .Name }}(ctx context.Context, in *p
 	ctx, cancel := connect.MethodTimeout(ctx, {{ .Timeout.Nanoseconds }})
 	defer cancel()
 {{- end }}
+{{- if .Replay }}
+	ctx = connect.MethodReplays(ctx)
+{{- else if or (eq .Effect "readonly") (eq .Effect "idempotent") }}
+	ctx = connect.MethodRepeatable(ctx)
+{{- end }}
 	return connect.Call[pb.{{ pbName .RequestType }}, pb.{{ pbName .ResponseType }}](ctx, x.c, {{ $svc.Name }}Path+"{{ .Name }}", in)
 }
 {{ end }}{{ end }}{{ end }}

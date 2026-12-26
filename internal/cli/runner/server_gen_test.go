@@ -566,7 +566,7 @@ func TestTheGeneratedClientBoundsACallByItsTimeoutTrait(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"func (x linksClient) Get(ctx context.Context, in *pb.Req) (*pb.Res, error) {\n\tctx, cancel := connect.MethodTimeout(ctx, 3000000000)\n\tdefer cancel()\n\treturn connect.Call[",
+		"func (x linksClient) Get(ctx context.Context, in *pb.Req) (*pb.Res, error) {\n\tctx, cancel := connect.MethodTimeout(ctx, 3000000000)\n\tdefer cancel()\n\tctx = connect.MethodRepeatable(ctx)\n\treturn connect.Call[",
 		"func (x linksClient) Watch(ctx context.Context, in *pb.Req, each func(*pb.Res) error) error {\n\tctx, cancel := connect.MethodTimeout(ctx, 60000000000)\n\tdefer cancel()\n\treturn connect.Stream[",
 		"func (x linksClient) Feed(ctx context.Context, recv func() (*pb.Req, error)) (*pb.Res, error) {\n\tctx, cancel := connect.MethodTimeout(ctx, 2000000000)\n\tdefer cancel()\n\treturn connect.CallClientStream[",
 		"func (x linksClient) Chat(ctx context.Context, recv func() (*pb.Req, error), send func(*pb.Res) error) error {\n\tctx, cancel := connect.MethodTimeout(ctx, 4000000000)\n\tdefer cancel()\n\treturn connect.CallBidiStream(",
@@ -575,6 +575,32 @@ func TestTheGeneratedClientBoundsACallByItsTimeoutTrait(t *testing.T) {
 		if !strings.Contains(src, want) {
 			t.Errorf("generated client lacks %q:\n%s", want, src)
 		}
+	}
+}
+
+func TestTheGeneratedClientMarksWhatMayBeSentAgain(t *testing.T) {
+	proto := strings.NewReplacer("package acme.links;\n", "package acme.links;\nimport \"scorix/v1/annotations.proto\";\n",
+		"rpc Put (Req) returns (Res);", `rpc Put (Req) returns (Res) { option (scorix.v1.rpc) = { effect: IDEMPOTENT }; }
+  rpc Pay (Req) returns (Res) { option (scorix.v1.rpc) = { effect: MUTATING replay: true }; }
+  rpc Send (Req) returns (Res) { option (scorix.v1.rpc) = { effect: MUTATING }; }`).Replace(serverProto)
+	src, err := genServer(t, proto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, mark := range map[string]string{"Get": "\tctx = connect.MethodRepeatable(ctx)\n", "Put": "\tctx = connect.MethodRepeatable(ctx)\n", "Pay": "\tctx = connect.MethodReplays(ctx)\n", "Send": ""} {
+		if want := "func (x linksClient) " + name + "(ctx context.Context, in *pb.Req) (*pb.Res, error) {\n" + mark + "\treturn connect.Call["; !strings.Contains(src, want) {
+			t.Errorf("generated client lacks %q:\n%s", want, src)
+		}
+	}
+}
+
+func TestGenerateServerCarriesRatesIntoTheRuleAndTheOpenAPI(t *testing.T) {
+	src, err := genServer(t, strings.Replace(httpServerProto, `timeout: "3s"`, `timeout: "3s" rate: { calls: 60 window: "1m" per: CALLER } rate: { calls: 9 window: "1s" per: ALL }`, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `Rates: []kernel.Rate{{Calls: 60, Window: 60000000000, Per: "caller"}, {Calls: 9, Window: 1000000000, Per: "all"}}}`; strings.Count(src, want) != 2 {
+		t.Fatalf("generated file has %q %d times, want it on the rpc and its route:\n%s", want, strings.Count(src, want), src)
 	}
 }
 

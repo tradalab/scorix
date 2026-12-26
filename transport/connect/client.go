@@ -29,6 +29,8 @@ type ConnOptions struct {
 	// Timeout bounds every unary call whose method declares no timeout of its own; the call ends
 	// at the earlier of it and the caller's deadline. Zero adds no bound. Streams ignore it.
 	Timeout time.Duration
+	// Retry sends a failed unary call again; the zero value never does.
+	Retry Retry
 }
 
 type methodBound struct{}
@@ -47,6 +49,8 @@ type Conn struct {
 	clients sync.Map
 	now     func() time.Time
 	roll    func() float64
+	budget  *budget
+	sleep   func(context.Context, time.Duration) bool
 }
 
 type procedure[Req, Res any] struct {
@@ -69,7 +73,11 @@ func Dial(base string, opt ConnOptions) *Conn {
 			opt.HTTPClient = &http.Client{Transport: &http.Transport{Protocols: &p}}
 		}
 	}
-	return &Conn{base: strings.TrimSuffix(base, "/"), opt: opt, now: time.Now, roll: rand.Float64}
+	if opt.Retry.Budget == 0 {
+		opt.Retry.Budget = 0.1
+	}
+	return &Conn{base: strings.TrimSuffix(base, "/"), opt: opt, now: time.Now, roll: rand.Float64,
+		budget: &budget{share: opt.Retry.Budget, tokens: retryBurst}, sleep: sleep}
 }
 
 func open[Req, Res any](c *Conn, name string) (procedure[Req, Res], error) {
@@ -95,23 +103,28 @@ func open[Req, Res any](c *Conn, name string) (procedure[Req, Res], error) {
 // While the callee keeps failing with unavailable, internal or a like code, a share of calls to
 // that procedure fails fast with unavailable; business refusals and the caller's own deadline never count.
 func Call[Req, Res any](ctx context.Context, c *Conn, name string, req *Req) (*Res, error) {
-	p, err := open[Req, Res](c, name)
-	if err != nil {
-		return nil, err
-	}
 	if ctx.Value(methodBound{}) == nil && c.opt.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, c.opt.Timeout)
 		defer cancel()
 	}
-	r := connect.NewRequest(req)
-	c.opt.Header(ctx, r.Header())
-	res, err := p.client.CallUnary(ctx, r)
-	p.breaker.settle(ctx, err)
-	if err != nil {
-		return nil, err
-	}
-	return res.Msg, nil
+	return attempts(ctx, c, func(key string) (*Res, bool, error) {
+		p, err := open[Req, Res](c, name)
+		if err != nil {
+			return nil, false, err
+		}
+		r := connect.NewRequest(req)
+		c.opt.Header(ctx, r.Header())
+		if key != "" && r.Header().Get("Idempotency-Key") == "" {
+			r.Header().Set("Idempotency-Key", key)
+		}
+		res, err := p.client.CallUnary(ctx, r)
+		p.breaker.settle(ctx, err)
+		if err != nil {
+			return nil, true, err
+		}
+		return res.Msg, true, nil
+	})
 }
 
 // Stream sends req to a server-stream procedure and calls each for every message in order.
@@ -186,13 +199,13 @@ func CallBidiStream[Req, Res any](ctx context.Context, c *Conn, name string, rec
 	defer cancel()
 	st := p.client.CallBidiStream(ctx)
 	c.opt.Header(ctx, st.RequestHeader())
-	st.Send(nil)
+	_ = st.Send(nil)
 	fed := make(chan error, 1)
 	go func() {
 		for {
 			msg, err := recv()
 			if errors.Is(err, io.EOF) {
-				st.CloseRequest()
+				_ = st.CloseRequest()
 				return
 			}
 			if err != nil {
@@ -212,12 +225,12 @@ func CallBidiStream[Req, Res any](ctx context.Context, c *Conn, name string, rec
 		}
 		if err = send(msg); err != nil {
 			cancel()
-			st.CloseResponse()
+			_ = st.CloseResponse()
 			p.breaker.record(nil)
 			return err
 		}
 	}
-	st.CloseResponse()
+	_ = st.CloseResponse()
 	select {
 	case ferr := <-fed:
 		p.breaker.record(nil)
