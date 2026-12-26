@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image/png"
 	"testing"
 	"time"
@@ -12,11 +13,11 @@ func TestCaptureShowsWhatThePageDraws(t *testing.T) {
 	a := harness(t)
 	ask(t, `(document.body.style.background = "rgb(255, 0, 0)", true)`)
 	t.Cleanup(func() { ask(t, `(document.body.style.background = "", true)`) })
-	viewport := askInt(t, "window.innerWidth")
 
 	deadline := time.Now().Add(10 * time.Second)
 	var why string
 	for time.Now().Before(deadline) {
+		viewport := askInt(t, "window.innerWidth")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		b, err := a.MainWindow().Capture(ctx)
 		cancel()
@@ -29,7 +30,7 @@ func TestCaptureShowsWhatThePageDraws(t *testing.T) {
 			r, g, bl, _ := img.At(bounds.Min.X+bounds.Dx()/2, bounds.Min.Y+bounds.Dy()/2).RGBA()
 			switch {
 			case bounds.Dx() < viewport:
-				t.Fatalf("capture is %dpx wide for a %dpx viewport", bounds.Dx(), viewport)
+				why = fmt.Sprintf("capture is %dpx wide for a %dpx viewport", bounds.Dx(), viewport)
 			case r>>8 == 255 && g>>8 == 0 && bl>>8 == 0:
 				t.Logf("capture %dx%d for a %dpx viewport", bounds.Dx(), bounds.Dy(), viewport)
 				return

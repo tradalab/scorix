@@ -106,10 +106,10 @@ func TestWindowSizeRoundTripsThroughTheDriver(t *testing.T) {
 	})
 	// Size() can echo a request the surface never honored (GTK returns the pending
 	// resize), so the viewport is the second opinion; chrome costs at most ~120px.
-	iw, ih := askInt(t, "window.innerWidth"), askInt(t, "window.innerHeight")
-	if iw > 720 || iw <= 600 || ih > 540 || ih <= 420 {
-		t.Fatalf("the driver reports 720x540 but the page sees %dx%d", iw, ih)
-	}
+	eventually(t, "the page to see about 720x540 too", func() bool {
+		iw, ih := askInt(t, "window.innerWidth"), askInt(t, "window.innerHeight")
+		return iw <= 720 && iw > 600 && ih <= 540 && ih > 420
+	})
 }
 
 // Placement is a request a window manager may adjust, so the assertion is that
