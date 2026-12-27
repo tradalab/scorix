@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/internal/slowbody"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	"github.com/tradalab/scorix/transport/internal/gate"
@@ -52,6 +53,7 @@ type Mux struct {
 	routes     map[string]http.Handler
 	kinds      map[string]connect.StreamType
 	background map[string]bool
+	bodyBy     map[string]time.Duration
 }
 
 func NewMux(opt Options) (*Mux, error) {
@@ -67,7 +69,7 @@ func NewMux(opt Options) (*Mux, error) {
 	if opt.InFlight == nil {
 		opt.InFlight = kernel.NewMemoryInFlight()
 	}
-	return &Mux{opt: opt, routes: map[string]http.Handler{}, kinds: map[string]connect.StreamType{}, background: map[string]bool{}}, nil
+	return &Mux{opt: opt, routes: map[string]http.Handler{}, kinds: map[string]connect.StreamType{}, background: map[string]bool{}, bodyBy: map[string]time.Duration{}}, nil
 }
 
 // Unary registers fn under procedure ("/pkg.Service/Method") with its contract rule. It panics
@@ -210,6 +212,9 @@ func (m *Mux) claim(procedure string, rule kernel.Rule, kind connect.StreamType)
 		panic("transport/connect: " + procedure + " limits its rate and the Mux has no Limiter")
 	}
 	m.kinds[procedure], m.background[procedure] = kind, rule.Background
+	if kind == connect.StreamTypeUnary || kind == connect.StreamTypeServer {
+		m.bodyBy[procedure] = rule.TimeoutOr(m.opt.Timeout)
+	}
 }
 
 func (m *Mux) audit(authed, ctx context.Context, procedure string, start time.Time, req any, err error) {
@@ -329,6 +334,11 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.NotFound(w, r)
 		return
+	}
+	if d, whole := m.bodyBy[r.URL.Path]; whole {
+		var done func()
+		r, done = slowbody.Until(w, r, time.Now().Add(d))
+		defer done()
 	}
 	h.ServeHTTP(w, r.WithContext(kernel.WithAddress(r.Context(), webreq.Of(r).ClientIP)))
 }

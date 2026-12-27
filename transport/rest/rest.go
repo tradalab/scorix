@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/internal/slowbody"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
@@ -113,6 +114,9 @@ func Handle[Req, Res any, PReq interface {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(ctx, r.Rule.TimeoutOr(m.opt.Timeout))
 		defer cancel()
+		by, _ := ctx.Deadline()
+		hr, bodyDone := slowbody.Until(w, hr, by)
+		defer bodyDone()
 		var req PReq
 		if r.Rule.Audit {
 			defer scorixconnect.Settle(func(err error) {
@@ -137,7 +141,11 @@ func Handle[Req, Res any, PReq interface {
 		ctx = authed
 		req = PReq(new(Req))
 		if err = bind(req, r, hr); err != nil {
-			err = connect.NewError(connect.CodeInvalidArgument, err)
+			code := connect.CodeInvalidArgument
+			if errors.Is(err, slowbody.Err) {
+				code = connect.CodeDeadlineExceeded
+			}
+			err = connect.NewError(code, err)
 			m.opt.WriteError(w, hr, err)
 			return
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/internal/mcpcore"
+	"github.com/tradalab/scorix/internal/slowbody"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
@@ -169,7 +170,13 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusForbidden, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "origin " + origin + " may not call this MCP endpoint"}})
 		return
 	}
+	r, bodyDone := slowbody.Until(w, r, time.Now().Add(m.opt.Timeout))
+	defer bodyDone()
 	raw, err := gate.ReadBody(r.Body)
+	if errors.Is(err, slowbody.Err) {
+		reply(w, http.StatusRequestTimeout, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: err.Error()}})
+		return
+	}
 	if err != nil {
 		reply(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "the message is too large or unreadable"}})
 		return

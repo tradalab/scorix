@@ -22,6 +22,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/tradalab/scorix/internal/slowbody"
 	"github.com/tradalab/scorix/observe"
 	"github.com/tradalab/scorix/webreq"
 	"github.com/tradalab/scorix/workload"
@@ -47,6 +48,11 @@ type Options struct {
 	// above it and more calls are in flight than recently finished. gRPC calls and Connect streams are judged
 	// but never counted. Zero never sheds, above 1 fails Run, and an unreadable CPU sheds nothing.
 	ShedAboveCPU float64
+	// BodyStall is how long a Mount may wait for the next bytes of a request body before the call ends with 408;
+	// an upload that keeps moving is never cut, nor is a client or bidi stream. Zero means 30s, below zero no limit.
+	BodyStall time.Duration
+	// IdleTimeout closes a keep-alive connection nobody has used for that long; zero means 120s, below zero never.
+	IdleTimeout time.Duration
 	// Trust names the proxies whose X-Forwarded-* headers are believed, for the client address a
 	// PerAddress rate counts. The zero value believes a loopback peer only, so behind an ingress set it.
 	Trust webreq.Trust
@@ -67,6 +73,12 @@ type Server struct {
 func New(opt Options) *Server {
 	if opt.Grace == 0 {
 		opt.Grace = 10 * time.Second
+	}
+	if opt.BodyStall == 0 {
+		opt.BodyStall = 30 * time.Second
+	}
+	if opt.IdleTimeout == 0 {
+		opt.IdleTimeout = 120 * time.Second
 	}
 	s := &Server{opt: opt, mux: http.NewServeMux(), root: os.DirFS("/")}
 	if opt.MaxInFlight > 0 {
@@ -90,11 +102,19 @@ func (s *Server) handle(pattern string, h http.Handler) {
 // outside shedding, the first outermost, so a CORS outer still answers a preflight and labels a shed 503.
 // Calls that h's own Background(*http.Request) bool names, as the connect and rest Muxes have it, are shed first.
 func (s *Server) Mount(prefix string, h http.Handler, outer ...func(http.Handler) http.Handler) {
-	h = s.shed(h)
+	h = s.bounded(s.shed(h))
 	for i := len(outer) - 1; i >= 0; i-- {
 		h = outer[i](h)
 	}
 	s.handle(prefix, h)
+}
+
+func (s *Server) bounded(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, done := slowbody.Guard(w, r, s.opt.BodyStall, streams(r))
+		defer done()
+		h.ServeHTTP(w, r)
+	})
 }
 
 // StreamOptions shapes a Stream mount.
@@ -254,6 +274,7 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) error {
 		Handler:           s.handler(),
 		Protocols:         &protocols,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       s.opt.IdleTimeout,
 	}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

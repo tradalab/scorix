@@ -71,6 +71,7 @@ var tiers = map[string]int{
 	"internal/nativeclip":      library,
 	"internal/ico":             library,
 	"internal/origin":          library,
+	"internal/slowbody":        library,
 	"internal/winevent":        library,
 	"singleinstance":           library,
 	"internal/deeplink":        library,
