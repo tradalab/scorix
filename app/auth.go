@@ -18,6 +18,7 @@ import (
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/logger"
 	"github.com/tradalab/scorix/redact"
+	"github.com/tradalab/scorix/validate"
 )
 
 var localName = sync.OnceValue(func() string {
@@ -68,6 +69,32 @@ func (a *App) auditBody(name string, data json.RawMessage) json.RawMessage {
 		return redact.LogJSON(t, data)
 	}
 	return redactArgs(data)
+}
+
+func (a *App) checkRequest(name string, data json.RawMessage) error {
+	a.mu.Lock()
+	t := a.reqTypes[name]
+	a.mu.Unlock()
+	if t == nil || t.Kind() != reflect.Pointer || !validate.Has(t) {
+		return nil
+	}
+	req := reflect.New(t.Elem()).Interface()
+	msg, isProto := req.(proto.Message)
+	if len(data) > 0 && string(data) != "null" {
+		var err error
+		if isProto {
+			err = protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(data, msg)
+		} else {
+			err = json.Unmarshal(data, req)
+		}
+		if err != nil {
+			return fault.Errorf(fault.CodeInvalid, "the request of %s: %v", name, err)
+		}
+	}
+	if isProto {
+		return validate.Message(msg)
+	}
+	return validate.Struct(req)
 }
 
 func protoAuditBody(t reflect.Type, data json.RawMessage) (json.RawMessage, bool) {
@@ -151,6 +178,9 @@ func (a *App) gate(ctx context.Context, name string, data json.RawMessage, run f
 	if err == nil {
 		ctx, err = rule.AdmitRequest(ctx, p, pol)
 		err = a.stepUpHint(ctx, err)
+	}
+	if err == nil {
+		err = a.checkRequest(name, data)
 	}
 	if err == nil {
 		var release func()

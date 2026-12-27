@@ -29,3 +29,8 @@ message Account {
   bytes private_key = 12 [(scorix.v1.field) = { write_only: true }];
   optional string pin = 13 [(scorix.v1.field) = { write_only: true }];
 }
+
+message Invite {
+  string email = 1 [(scorix.v1.field) = { required: true format: EMAIL }];
+  int32 seat_count = 2 [(scorix.v1.field) = { min: 1 max: 9 }];
+}
