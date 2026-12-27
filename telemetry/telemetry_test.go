@@ -332,3 +332,59 @@ func TestObserveCountsAndGaugesBecomeOpenTelemetryInstruments(t *testing.T) {
 		t.Fatalf("backlog = %+v", gauge.DataPoints)
 	}
 }
+
+func TestPrometheusScrapesMetricsWhileTracesStillGoOutOverOTLP(t *testing.T) {
+	c := newCollector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", c.URL)
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "grpc")
+	t.Setenv("OTEL_METRICS_EXPORTER", "prometheus")
+	for range 2 {
+		tel, err := Start(context.Background(), Config{Service: "shorten"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, done := tel.Start(context.Background(), "connect", call("/x.Y/Z", nil))
+		done(nil)
+		tel.Metrics().Add(context.Background(), "links.made", 3, observe.Label{Key: "kind", Value: "qr"})
+		w := httptest.NewRecorder()
+		tel.MetricsHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		for _, want := range []string{`rpc_server_call_duration_seconds_count{`, `rpc_method="Z"`, `links_made_total{kind="qr"`, `go_goroutine_count`, `service_name="shorten"`} {
+			if !strings.Contains(w.Body.String(), want) {
+				t.Errorf("the scrape lacks %s:\n%s", want, w.Body)
+			}
+		}
+		if err := tel.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.paths["/v1/traces"] == 0 || c.paths["/v1/metrics"] != 0 {
+		t.Fatalf("the collector got %v, want traces alone", c.paths)
+	}
+}
+
+func TestWithoutThePrometheusExporterThereIsNoMetricsHandler(t *testing.T) {
+	for name, env := range map[string][2]string{"default": {}, "none": {"OTEL_METRICS_EXPORTER", "none"}, "disabled": {"OTEL_SDK_DISABLED", "true"}} {
+		t.Run(name, func(t *testing.T) {
+			if name == "disabled" {
+				t.Setenv("OTEL_METRICS_EXPORTER", "prometheus")
+			}
+			if env[0] != "" {
+				t.Setenv(env[0], env[1])
+			}
+			tel, err := Start(context.Background(), Config{Service: "s"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tel.Shutdown(context.Background())
+			if tel.MetricsHandler() != nil {
+				t.Error("a handler with nothing behind it opens the ops port")
+			}
+		})
+	}
+	t.Setenv("OTEL_TRACES_EXPORTER", "prometheus")
+	if _, err := Start(context.Background(), Config{Service: "s"}); err == nil {
+		t.Error("traces have no Prometheus exporter")
+	}
+}

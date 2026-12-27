@@ -1,12 +1,13 @@
-// Package telemetry exports a scorix service's traces and metrics with OpenTelemetry: a server
-// span and a duration for every call through kernel.Observer, the calls the server sheds, and
-// the Go runtime's own metrics. Exporters speak OTLP over HTTP and read the standard OTEL_* env.
+// Package telemetry exports a scorix service's traces and metrics with OpenTelemetry: a span and a duration for
+// every call through kernel.Observer, the calls the server sheds, and the Go runtime's own metrics.
+// It speaks OTLP over HTTP, or Prometheus for metrics, and reads the standard OTEL_* env.
 package telemetry
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -14,12 +15,15 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	promclient "github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -50,6 +54,7 @@ type Telemetry struct {
 	meter    metric.Meter
 	counters sync.Map
 	gauges   sync.Map
+	scrape   http.Handler
 	stop     []func(context.Context) error
 }
 
@@ -74,6 +79,8 @@ func New(tp trace.TracerProvider, mp metric.MeterProvider) (*Telemetry, error) {
 	return t, nil
 }
 
+var builtIn = map[string]string{"TRACES": "otlp and none", "METRICS": "otlp, prometheus and none"}
+
 func exported(signal string) (bool, error) {
 	key := "OTEL_EXPORTER_OTLP_" + signal + "_PROTOCOL"
 	p := os.Getenv(key)
@@ -88,7 +95,7 @@ func exported(signal string) (bool, error) {
 		return false, nil
 	case "", "otlp":
 	default:
-		return false, fmt.Errorf("telemetry: OTEL_%s_EXPORTER=%s; only otlp and none are built in", signal, e)
+		return false, fmt.Errorf("telemetry: OTEL_%s_EXPORTER=%s; only %s are built in", signal, e, builtIn[signal])
 	}
 	if strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
 		return false, nil
@@ -96,9 +103,9 @@ func exported(signal string) (bool, error) {
 	return os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_"+signal+"_ENDPOINT") != "", nil
 }
 
-// Start builds the SDK from the OTEL_* env and sets it as the global provider. A signal with no
-// OTLP endpoint, an exporter of none or OTEL_SDK_DISABLED=true is not exported, yet spans still
-// get ids so log lines carry trace_id. Only OTLP over http/protobuf is built; the rest is refused.
+// Start builds the SDK from the OTEL_* env and sets it as the global provider. A signal with no OTLP endpoint
+// is not exported, yet spans still get ids for the log. OTEL_METRICS_EXPORTER=prometheus keeps the metrics for
+// MetricsHandler; an exporter or protocol that is not built in is an error.
 func Start(ctx context.Context, cfg Config) (*Telemetry, error) {
 	if cfg.Service == "" {
 		return nil, errors.New("telemetry: Config.Service is required")
@@ -107,9 +114,12 @@ func Start(ctx context.Context, cfg Config) (*Telemetry, error) {
 	if err != nil {
 		return nil, err
 	}
-	metrics, err := exported("METRICS")
-	if err != nil {
-		return nil, err
+	scraped := os.Getenv("OTEL_METRICS_EXPORTER") == "prometheus"
+	metrics := false
+	if !scraped {
+		if metrics, err = exported("METRICS"); err != nil {
+			return nil, err
+		}
 	}
 	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithProcessPID(), resource.WithProcessRuntimeName(), resource.WithProcessRuntimeVersion(),
 		resource.WithAttributes(attribute.String("service.name", cfg.Service), attribute.String("service.version", cfg.Version)))
@@ -134,6 +144,17 @@ func Start(ctx context.Context, cfg Config) (*Telemetry, error) {
 		}
 		mopts = append(mopts, sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)))
 	}
+	var scrape http.Handler
+	if scraped && !strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
+		reg := promclient.NewRegistry()
+		exp, err := prometheus.New(prometheus.WithRegisterer(reg))
+		if err != nil {
+			_ = tp.Shutdown(ctx)
+			return nil, fmt.Errorf("telemetry: metrics: %w", err)
+		}
+		mopts = append(mopts, sdkmetric.WithReader(exp))
+		scrape = promhttp.HandlerFor(reg, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError, ErrorLog: scrapeLog{}})
+	}
 	mp := sdkmetric.NewMeterProvider(mopts...)
 	t, err := New(tp, mp)
 	if err == nil {
@@ -144,12 +165,23 @@ func Start(ctx context.Context, cfg Config) (*Telemetry, error) {
 		mp.Shutdown(ctx)
 		return nil, fmt.Errorf("telemetry: metrics: %w", err)
 	}
+	t.scrape = scrape
 	t.stop = []func(context.Context) error{tp.Shutdown, mp.Shutdown}
 	otel.SetTracerProvider(tp)
 	otel.SetMeterProvider(mp)
 	otel.SetTextMapPropagator(t.prop)
 	observe.SetMetrics(t.Metrics())
 	return t, nil
+}
+
+// MetricsHandler answers a Prometheus scrape, for server.Ops.Metrics; nil unless Start ran with
+// OTEL_METRICS_EXPORTER=prometheus. A counter a.b reads as a_b_total, a duration in s as a_b_seconds.
+func (t *Telemetry) MetricsHandler() http.Handler { return t.scrape }
+
+type scrapeLog struct{}
+
+func (scrapeLog) Println(v ...any) {
+	slog.Warn("telemetry: a metric was left out of a scrape", "err", strings.TrimSpace(fmt.Sprintln(v...)))
 }
 
 // Shutdown flushes what is buffered and stops the exporters; call it once the server has stopped.
