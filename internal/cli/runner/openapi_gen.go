@@ -82,15 +82,26 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 		}
 		return map[string]any{"$ref": "#/components/schemas/" + name}
 	}
-	paramOf := func(f idl.Field) map[string]any {
+	elemOf := func(f idl.Field) map[string]any {
 		s, ok := fieldElem(f)
 		if !ok {
 			s = ref(f.Type)
 		}
-		return shaped(f, s)
+		return s
 	}
-	typeOf := func(f idl.Field) map[string]any { return orNull(f, paramOf(f)) }
+	paramOf := func(f idl.Field) map[string]any {
+		f.Optional = false
+		return ruledType(f, elemOf(f))
+	}
+	received := pf.Received()
+	typeOf := func(message string, f idl.Field) map[string]any {
+		if received[message] {
+			return ruledType(f, elemOf(f))
+		}
+		return orNull(f, shaped(f, elemOf(f)))
+	}
 	paths := map[string]map[string]any{}
+	fromPath := map[string]bool{}
 	anyAuth := false
 	for _, svc := range pf.Services {
 		for _, rpc := range svc.RPCs {
@@ -102,6 +113,7 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 			inPath := map[string]bool{}
 			for _, p := range h.Params {
 				inPath[p] = true
+				fromPath[rpc.RequestType+"."+p] = true
 			}
 			var params []map[string]any
 			for _, f := range req.Fields {
@@ -109,9 +121,9 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 				case inPath[f.Name]:
 					params = append(params, map[string]any{"name": f.Name, "in": "path", "required": true, "schema": paramOf(f)})
 				case f.Header != "":
-					params = append(params, map[string]any{"name": f.Header, "in": "header", "schema": paramOf(f)})
+					params = append(params, requiredParam(f, map[string]any{"name": f.Header, "in": "header", "schema": paramOf(f)}))
 				case h.Body == "" && !f.Map:
-					params = append(params, map[string]any{"name": f.WireName, "in": "query", "schema": paramOf(f)})
+					params = append(params, requiredParam(f, map[string]any{"name": f.WireName, "in": "query", "schema": paramOf(f)}))
 				}
 			}
 			responses := map[string]any{
@@ -150,10 +162,17 @@ func openAPI(pf idl.File, title, version string) map[string]any {
 	schemas := map[string]any{}
 	for name := range used {
 		props := map[string]any{}
+		var required []string
 		for _, f := range byName[name].Fields {
-			props[f.WireName] = writeOnly(f, typeOf(f))
+			props[f.WireName] = writeOnly(f, typeOf(name, f))
+			if received[name] && f.MustBeSent() && f.Header == "" && !fromPath[name+"."+f.Name] {
+				required = append(required, f.WireName)
+			}
 		}
 		schemas[name] = map[string]any{"type": "object", "properties": props}
+		if required != nil {
+			schemas[name].(map[string]any)["required"] = required
+		}
 	}
 	doc := map[string]any{
 		"openapi": "3.1.0",

@@ -83,6 +83,7 @@ func generateProto(ctx context.Context, opt GenerateProtoOptions, res *GenerateR
 		HasEvents: len(outEvents)+len(inEvents) > 0,
 		Shell:     shell,
 		Natives:   pf.Natives,
+		Ruled:     ruled(pf),
 	}
 	for _, svc := range pf.Services {
 		gen.HasNativeRoute = gen.HasNativeRoute || svc.Native

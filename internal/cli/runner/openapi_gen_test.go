@@ -193,7 +193,7 @@ func TestAnEnumIsANameOrANumberAndAMapAnObjectInTheOpenAPIAndMCPSchemas(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema, err := schemaOf(pf, "Ev", true, func(f protoField) string { return f.WireName })
+	schema, err := schemaOf(pf, "Ev", requestSchema, func(f protoField) string { return f.WireName })
 	if err != nil {
 		t.Fatal(err)
 	}

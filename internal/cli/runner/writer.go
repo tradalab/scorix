@@ -46,6 +46,7 @@ func renderGeneratedFile(f generatedFile) (stagedFile, error) {
 		"event":    eventRuleOf,
 		"perms":    permissionsOf,
 		"pkg":      importName,
+		"rules":    rulesText,
 		"lowerFirst": func(s string) string {
 			if s == "" {
 				return s

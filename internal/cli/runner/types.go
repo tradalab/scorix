@@ -95,6 +95,7 @@ type protoTemplateData struct {
 	HasCLI    bool // gates the CLI column, for the same reason
 	Shell     ShellKind
 
+	Ruled          bool
 	Natives        []protoService
 	HasNativeRoute bool // an `@native expose` service, so handler.go imports internal/host
 }

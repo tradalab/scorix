@@ -149,7 +149,7 @@ func enrichProto(pf *protoFile) (outEvents, inEvents []protoRPC, err error) {
 				if err := checkCLI(*pf, svc.Name, rpc); err != nil {
 					return nil, nil, err
 				}
-				if rpc.CLISchema, err = mcpSchema(*pf, rpc.RequestType, true); err != nil {
+				if rpc.CLISchema, err = mcpSchema(*pf, rpc.RequestType, flagSchema); err != nil {
 					return nil, nil, err
 				}
 				cliJSONNames(*pf, &rpc)
@@ -174,10 +174,10 @@ func enrichProto(pf *protoFile) (outEvents, inEvents []protoRPC, err error) {
 					return nil, nil, fmt.Errorf("rpc %s.%s and command %s both become the MCP tool %q; rename one", svc.Name, rpc.Name, prev, rpc.MCPToolName)
 				}
 				toolOf[rpc.MCPToolName] = rpc.CommandName
-				if rpc.MCPSchema, err = mcpSchema(*pf, rpc.RequestType, true); err != nil {
+				if rpc.MCPSchema, err = mcpSchema(*pf, rpc.RequestType, requestSchema); err != nil {
 					return nil, nil, err
 				}
-				if rpc.MCPOutputSchema, err = mcpSchema(*pf, rpc.ResponseType, false); err != nil {
+				if rpc.MCPOutputSchema, err = mcpSchema(*pf, rpc.ResponseType, replySchema); err != nil {
 					return nil, nil, err
 				}
 			}

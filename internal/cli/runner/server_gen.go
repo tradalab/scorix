@@ -202,11 +202,11 @@ func serverTools(pf idl.File, svc idl.Service, taken map[string]string) ([]serve
 		}
 		taken[name] = svc.Name + "." + rpc.Name
 		wire := func(f protoField) string { return f.WireName }
-		in, err := schemaOf(pf, rpc.RequestType, true, wire)
+		in, err := schemaOf(pf, rpc.RequestType, requestSchema, wire)
 		if err != nil {
 			return nil, err
 		}
-		res, err := schemaOf(pf, rpc.ResponseType, false, wire)
+		res, err := schemaOf(pf, rpc.ResponseType, replySchema, wire)
 		if err != nil {
 			return nil, err
 		}
