@@ -21,6 +21,7 @@ import (
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
 	"github.com/tradalab/scorix/transport/internal/gate"
 	"github.com/tradalab/scorix/transport/rest"
+	"github.com/tradalab/scorix/validate"
 	"github.com/tradalab/scorix/webreq"
 )
 
@@ -328,6 +329,9 @@ func (m *Mux) call(ctx context.Context, h http.Header, params json.RawMessage) (
 		}
 		if authed, err = t.Rule.AdmitRequest(authed, principal, m.opt.Policy); err != nil {
 			refused = err
+			return err
+		}
+		if err = validate.Message(req); err != nil {
 			return err
 		}
 		release, err := t.Rule.Hold(authed, m.opt.InFlight, t.Procedure, principal)

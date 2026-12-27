@@ -24,6 +24,7 @@ import (
 	"github.com/tradalab/scorix/redact"
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
 	"github.com/tradalab/scorix/transport/internal/gate"
+	"github.com/tradalab/scorix/validate"
 	"github.com/tradalab/scorix/webreq"
 )
 
@@ -34,7 +35,8 @@ type Options struct {
 	// Policy answers for every route whose Rule names a permission.
 	Policy kernel.Policy
 	// WriteError answers a call that failed or was refused; nil writes
-	// {"code": ..., "message": ...} with the HTTP status of the code.
+	// {"code": ..., "message": ...} with the HTTP status of the code, and "fields" naming each
+	// broken rule of a request the contract refuses.
 	WriteError func(w http.ResponseWriter, r *http.Request, err error)
 	// Replay keeps outcomes for every route whose Rule sets Replay; share the Connect Mux's
 	// store so a retry reaches the same outcome whichever transport it takes.
@@ -156,6 +158,10 @@ func Handle[Req, Res any, PReq interface {
 			return
 		}
 		if ctx, err = r.Rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
+			m.opt.WriteError(w, hr, err)
+			return
+		}
+		if err = validate.Message(req); err != nil {
 			m.opt.WriteError(w, hr, err)
 			return
 		}
@@ -378,7 +384,11 @@ func Status(err error) int {
 func Message(err error) string { return gate.Message(err) }
 
 func writeError(w http.ResponseWriter, _ *http.Request, err error) {
-	body, _ := json.Marshal(map[string]string{"code": scorixconnect.Code(err).String(), "message": Message(err)})
+	out := map[string]any{"code": scorixconnect.Code(err).String(), "message": Message(err)}
+	if broken := scorixconnect.Violations(err); len(broken) > 0 {
+		out["fields"] = broken
+	}
+	body, _ := json.Marshal(out)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if c := Challenge(err); c != "" {
 		w.Header().Set("WWW-Authenticate", c)

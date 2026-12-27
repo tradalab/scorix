@@ -15,10 +15,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tradalab/scorix/fault"
+	"github.com/tradalab/scorix/idl/scorixpb"
 	"github.com/tradalab/scorix/internal/slowbody"
 	"github.com/tradalab/scorix/kernel"
 	"github.com/tradalab/scorix/redact"
 	"github.com/tradalab/scorix/transport/internal/gate"
+	"github.com/tradalab/scorix/validate"
 	"github.com/tradalab/scorix/webreq"
 )
 
@@ -129,7 +131,7 @@ func ClientStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn f
 		err := m.serve(ctx, procedure, rule, st.RequestHeader(), nil, func(ctx context.Context) (err error) {
 			out, err = fn(ctx, func() (*Req, error) {
 				if st.Receive() {
-					return st.Msg(), nil
+					return checked(st.Msg(), nil)
 				}
 				if err := st.Err(); err != nil {
 					return nil, err
@@ -155,7 +157,7 @@ func BidiStream[Req, Res any](m *Mux, procedure string, rule kernel.Rule, fn fun
 	m.claim(procedure, rule, connect.StreamTypeBidi)
 	m.routes[procedure] = connect.NewBidiStreamHandler(procedure, func(ctx context.Context, st *connect.BidiStream[Req, Res]) error {
 		return m.serve(ctx, procedure, rule, st.RequestHeader(), nil, func(ctx context.Context) error {
-			return fn(ctx, st.Receive, func(res *Res) error {
+			return fn(ctx, func() (*Req, error) { return checked(st.Receive()) }, func(res *Res) error {
 				if err := m.postFilter(ctx, rule, res); err != nil {
 					return err
 				}
@@ -248,11 +250,28 @@ func (m *Mux) enter(ctx context.Context, procedure string, rule kernel.Rule, h h
 	if ctx, err = rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
 		return ctx, cancel, err
 	}
+	if msg, ok := req.(proto.Message); ok {
+		if err := validate.Message(msg); err != nil {
+			return ctx, cancel, err
+		}
+	}
 	release, err := rule.Hold(ctx, m.opt.InFlight, procedure, p)
 	if err != nil {
 		return ctx, cancel, err
 	}
 	return ctx, func() { release(); cancel() }, nil
+}
+
+func checked[Req any](req *Req, err error) (*Req, error) {
+	if err != nil {
+		return nil, err
+	}
+	if msg, ok := any(req).(proto.Message); ok {
+		if err := validate.Message(msg); err != nil {
+			return nil, err
+		}
+	}
+	return req, nil
 }
 
 func (m *Mux) postFilter(ctx context.Context, rule kernel.Rule, res any) error {
@@ -301,6 +320,31 @@ func Code(err error) connect.Code {
 	return connect.CodeUnknown
 }
 
+// Violations are the broken field rules err names, whether this process refused the request or a
+// service it called did; nil for any other error.
+func Violations(err error) []validate.Violation {
+	if out := validate.Violations(err); out != nil {
+		return out
+	}
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok {
+		return nil
+	}
+	var out []validate.Violation
+	for _, d := range ce.Details() {
+		msg, err := d.Value()
+		if err != nil {
+			continue
+		}
+		if in, ok := msg.(*scorixpb.InvalidRequest); ok {
+			for _, v := range in.GetViolations() {
+				out = append(out, validate.Violation{Field: v.GetField(), Rule: v.GetRule(), Message: v.GetMessage()})
+			}
+		}
+	}
+	return out
+}
+
 func (m *Mux) wire(err error) error {
 	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
@@ -309,6 +353,15 @@ func (m *Mux) wire(err error) error {
 		ce := connect.NewError(code, err)
 		if after, ok := kernel.RetryAfter(err); ok {
 			ce.Meta().Set("Retry-After", strconv.FormatInt(after, 10))
+		}
+		if broken := validate.Violations(err); len(broken) > 0 {
+			out := &scorixpb.InvalidRequest{}
+			for _, v := range broken {
+				out.Violations = append(out.Violations, &scorixpb.InvalidRequest_Violation{Field: v.Field, Rule: v.Rule, Message: v.Message})
+			}
+			if d, err := connect.NewErrorDetail(out); err == nil {
+				ce.AddDetail(d)
+			}
 		}
 		return ce
 	}

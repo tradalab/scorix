@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package scorix.resttest;
 
+import "scorix/v1/annotations.proto";
+
 option go_package = "github.com/tradalab/scorix/transport/internal/testpb";
 
 enum Color {
@@ -46,4 +48,23 @@ message Docs {
   repeated Nested children = 3;
   repeated Doc docs = 4;
   string next_page_token = 5;
+}
+
+message Link {
+  string url = 1 [(scorix.v1.field) = { required: true max_len: 40 format: HTTP_URL }];
+  string slug = 2 [(scorix.v1.field) = { min_len: 3 max_len: 8 pattern: "^[a-z0-9-]+$" }];
+  int32 max_clicks = 3 [(scorix.v1.field) = { min: 0 max: 100 }];
+  repeated string tags = 4 [(scorix.v1.field) = { max_items: 2 min_len: 2 }];
+  optional int64 rank = 5 [(scorix.v1.field) = { required: true min: 1 }];
+  string kind = 6 [(scorix.v1.field) = { one_of: ["public", "private"] }];
+  Target target = 7;
+  repeated Target more = 8;
+  map<string, Target> by_name = 9;
+  bytes blob = 10 [(scorix.v1.field) = { max_len: 4 }];
+  Color color = 11 [(scorix.v1.field) = { required: true }];
+}
+
+message Target {
+  string id = 1 [(scorix.v1.field) = { required: true format: UUID }];
+  Target next = 2;
 }
