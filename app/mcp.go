@@ -588,7 +588,7 @@ func isSecretName(key string) bool {
 // Fails closed: a missing zenity or kdialog is an error, not consent.
 var mcpConfirm = func(ctx context.Context, title, text string) bool {
 	err := zenity.Question(text, zenity.Title(title), zenity.OKLabel("Allow"), zenity.CancelLabel("Deny"),
-		zenity.WarningIcon, zenity.Context(ctx))
+		zenity.DefaultCancel(), zenity.WarningIcon, zenity.Context(ctx))
 	if err != nil && !errors.Is(err, zenity.ErrCanceled) {
 		logger.Warn("app: MCP confirmation could not be shown, the call is refused", "err", err)
 	}

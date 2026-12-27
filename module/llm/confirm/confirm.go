@@ -14,7 +14,7 @@ import (
 // Native fits llm.Options.Confirm. Blocks until answered; closing the dialog is
 // a no.
 func Native(_ context.Context, question string) (bool, error) {
-	err := zenity.Question(question, zenity.Title("Confirm"), zenity.OKLabel("Delete"), zenity.CancelLabel("Cancel"))
+	err := zenity.Question(question, zenity.Title("Confirm"), zenity.OKLabel("Delete"), zenity.CancelLabel("Cancel"), zenity.DefaultCancel())
 	if errors.Is(err, zenity.ErrCanceled) {
 		return false, nil
 	}
