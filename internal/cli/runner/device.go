@@ -559,6 +559,8 @@ func resolveDevice(ctx context.Context, adb adbFunc, want string) (DeviceRecord,
 	if target != nil {
 		if slices.Contains(online, target.Serial) {
 			pick = target.Serial
+		} else if serial := connectedAs(online, target.ID); serial != "" {
+			pick = serial
 		} else if pick, err = reconnect(ctx, adb, target.ID); err != nil {
 			return DeviceRecord{}, err
 		}
@@ -572,6 +574,15 @@ func resolveDevice(ctx context.Context, adb adbFunc, want string) (DeviceRecord,
 	}
 	reg.remember(rec)
 	return rec, reg.save()
+}
+
+func connectedAs(online []string, id string) string {
+	for _, serial := range online {
+		if serial == id || strings.HasPrefix(serial, "adb-"+id+"-") {
+			return serial
+		}
+	}
+	return ""
 }
 
 // reconnect finds a paired phone on Wi-Fi again. Its debugging service is named after its serial

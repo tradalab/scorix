@@ -160,6 +160,31 @@ func TestResolveReconnectsTheDefaultOverWiFi(t *testing.T) {
 	}
 }
 
+func TestResolveUsesTheDefaultWhereAdbAlreadyConnectedItInsteadOfConnectingAgain(t *testing.T) {
+	for _, serial := range []string{"adb-R58M12345-AbCdEf._adb-tls-connect._tcp", "R58M12345"} {
+		t.Run(serial, func(t *testing.T) {
+			tempDevices(t)
+			reg := &deviceRegistry{}
+			reg.remember(DeviceRecord{ID: "R58M12345", Name: "SM-G991B", ABI: "arm64-v8a", Serial: "192.168.111.20:41235"})
+			if err := reg.save(); err != nil {
+				t.Fatal(err)
+			}
+			k, v := props(serial, "R58M12345", "SM-G991B", "arm64-v8a")
+			adb := &fakeADB{replies: map[string]any{
+				"devices": "List of devices attached\n" + serial + "\tdevice\nemulator-5554\tdevice\n",
+				k:         v,
+			}}
+			rec, err := resolveDevice(context.Background(), adb.run, "")
+			if err != nil || rec.Serial != serial {
+				t.Fatalf("got %+v %v, calls %v", rec, err, adb.calls)
+			}
+			if adb.called("mdns services") {
+				t.Fatalf("looked for the phone on Wi-Fi while adb had it: %v", adb.calls)
+			}
+		})
+	}
+}
+
 func TestResolveWithNothingConnected(t *testing.T) {
 	tempDevices(t)
 	adb := &fakeADB{replies: map[string]any{"devices": "List of devices attached\n"}}
