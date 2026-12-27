@@ -35,9 +35,12 @@ type Options struct {
 	Log *slog.Logger
 	// Grace is how long Run waits for calls in flight once ctx ends; zero means 10s.
 	Grace time.Duration
+	// Drain is how long Run keeps taking calls once ctx ends, while /readyz already answers 503, so a load
+	// balancer stops sending before the listener closes; Grace starts after it. Zero closes at once.
+	Drain time.Duration
 	// MaxInFlight caps the calls served at once across every Mount; the next one gets 503, which
 	// Connect and gRPC clients read as unavailable. A background rpc is refused once three quarters
-	// are taken. Zero means no cap; healthz is never shed.
+	// are taken. Zero means no cap; healthz and readyz are never shed.
 	MaxInFlight int
 	// TLS serves HTTP/1.1 and HTTP/2 over TLS with these certificates instead of cleartext
 	// HTTP/2; nil serves cleartext, for a mesh or ingress that terminates TLS in front.
@@ -59,15 +62,16 @@ type Options struct {
 }
 
 type Server struct {
-	opt        Options
-	mux        *http.ServeMux
-	slots      chan struct{}
-	load       *shedder
-	cpu        *sampler
-	cpuOn      atomic.Bool
-	root       fs.FS
-	ownHealthz bool
-	healthz    sync.Once
+	opt      Options
+	mux      *http.ServeMux
+	slots    chan struct{}
+	load     *shedder
+	cpu      *sampler
+	cpuOn    atomic.Bool
+	root     fs.FS
+	own      map[string]bool
+	builtIns sync.Once
+	ready    readiness
 }
 
 func New(opt Options) *Server {
@@ -80,7 +84,7 @@ func New(opt Options) *Server {
 	if opt.IdleTimeout == 0 {
 		opt.IdleTimeout = 120 * time.Second
 	}
-	s := &Server{opt: opt, mux: http.NewServeMux(), root: os.DirFS("/")}
+	s := &Server{opt: opt, mux: http.NewServeMux(), root: os.DirFS("/"), own: map[string]bool{}}
 	if opt.MaxInFlight > 0 {
 		s.slots = make(chan struct{}, opt.MaxInFlight)
 	}
@@ -93,8 +97,8 @@ func New(opt Options) *Server {
 
 func (s *Server) handle(pattern string, h http.Handler) {
 	s.mux.Handle(pattern, h)
-	if f := strings.Fields(pattern); f[len(f)-1] == "/healthz" && (len(f) == 1 || f[0] == http.MethodGet) {
-		s.ownHealthz = true
+	if f := strings.Fields(pattern); len(f) == 1 || f[0] == http.MethodGet {
+		s.own[f[len(f)-1]] = true
 	}
 }
 
@@ -159,9 +163,9 @@ func (s *Server) capConns(h http.Handler, max int) http.Handler {
 	})
 }
 
-// Probe serves h at pattern, such as "GET /api/v1/healthz", and never sheds it, so an orchestrator
-// polling it under load does not restart a busy pod. Nothing caps h, so it must stay cheap.
-// A pattern that serves GET /healthz, here or through Mount or Stream, replaces the built-in 204.
+// Probe serves h at pattern, such as "GET /api/v1/healthz", and never sheds it, so h must stay cheap.
+// A pattern that serves GET /healthz or /readyz, here or through Mount or Stream, replaces the built-in one;
+// a service's own /readyz answers for Ready and Drain itself.
 func (s *Server) Probe(pattern string, h http.Handler) { s.handle(pattern, h) }
 
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, why string) {
@@ -255,11 +259,14 @@ func (s *Server) watchCPU(ctx context.Context) error {
 	return nil
 }
 
-// Run serves on ln until ctx ends, then stops taking calls and waits up to Grace for the
-// ones in flight. It returns nil after a clean stop, or an error once Grace ran out and the
+// Run serves on ln until ctx ends and Drain has passed, then stops taking calls and waits up to
+// Grace for the ones in flight. It returns nil after a clean stop, or an error once Grace ran out and the
 // calls still running, streams among them, had their contexts cancelled and connections closed.
 func (s *Server) Run(ctx context.Context, ln net.Listener) error {
-	if err := s.watchCPU(ctx); err != nil {
+	s.ready.draining.Store(false)
+	watch, unwatch := context.WithCancel(context.WithoutCancel(ctx))
+	defer unwatch()
+	if err := s.watchCPU(watch); err != nil {
 		return err
 	}
 	var protocols http.Protocols
@@ -282,6 +289,17 @@ func (s *Server) Run(ctx context.Context, ln net.Listener) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+	}
+	s.ready.draining.Store(true)
+	if s.opt.Drain > 0 {
+		if s.opt.Log != nil {
+			s.opt.Log.Info("server: draining", "for", s.opt.Drain.String())
+		}
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(s.opt.Drain):
+		}
 	}
 	stop, cancel := context.WithTimeout(context.Background(), s.opt.Grace)
 	defer cancel()
@@ -350,14 +368,20 @@ func grpcCode(h http.Header) (string, bool) {
 }
 
 func (s *Server) handler() http.Handler {
-	s.healthz.Do(func() {
-		if !s.ownHealthz {
+	s.builtIns.Do(func() {
+		if !s.own["/readyz"] {
+			s.mux.HandleFunc("GET /readyz", s.serveReady)
+		}
+		if !s.own["/healthz"] {
 			s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			})
 		}
 	})
 	seen := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.ready.draining.Load() && r.ProtoMajor == 1 && r.Header.Get("Upgrade") == "" {
+			w.Header().Set("Connection", "close")
+		}
 		s.mux.ServeHTTP(w, webreq.With(r, s.opt.Trust.View(r)))
 	})
 	if s.opt.Log == nil {
