@@ -69,6 +69,7 @@ func Breaking(name, before, after string) ([]Change, error) {
 	var d diff
 	d.descriptors(oldFD, newFD)
 	d.contracts(oldFile, newFile)
+	d.rules(oldFile, newFile)
 	d.roles(oldFile, newFile)
 	return d.changes, nil
 }

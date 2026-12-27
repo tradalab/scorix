@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/tradalab/scorix/idl/scorixpb"
+	"github.com/tradalab/scorix/validate"
 )
 
 const traitPath = "scorix/v1/annotations.proto"
@@ -254,6 +255,9 @@ func read(fd protoreflect.FileDescriptor) (File, error) {
 		}
 		pf.Services = append(pf.Services, svc)
 	}
+	if err := rulesAreSent(pf); err != nil {
+		return File{}, err
+	}
 	if err := writeOnlyIsSent(pf); err != nil {
 		return File{}, err
 	}
@@ -263,33 +267,57 @@ func read(fd protoreflect.FileDescriptor) (File, error) {
 	return pf, nil
 }
 
-func writeOnlyIsSent(pf File) error {
-	byName := map[string]Message{}
+func (pf File) reach(roots func(RPC) string) map[string]bool {
+	byName := messagesByName(pf)
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		m, ok := byName[name]
+		if !ok || seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, f := range m.Fields {
+			visit(f.Type)
+		}
+	}
+	for _, svc := range pf.Services {
+		for _, rpc := range svc.RPCs {
+			visit(roots(rpc))
+		}
+	}
+	return seen
+}
+
+// Received names the messages a caller sends, whose field Rules are checked: the requests of every
+// rpc but an outbound event, and what they hold.
+func (pf File) Received() map[string]bool {
+	return pf.reach(func(r RPC) string {
+		if r.IsEvent && r.EventDir == "out" {
+			return ""
+		}
+		return r.RequestType
+	})
+}
+
+func rulesAreSent(pf File) error {
+	received := pf.Received()
 	for _, m := range pf.Messages {
-		byName[m.Name] = m
-	}
-	reach := func(roots func(RPC) string) map[string]bool {
-		seen := map[string]bool{}
-		var visit func(string)
-		visit = func(name string) {
-			m, ok := byName[name]
-			if !ok || seen[name] {
-				return
-			}
-			seen[name] = true
-			for _, f := range m.Fields {
-				visit(f.Type)
+		if received[m.Name] || len(pf.Services) == 0 {
+			continue
+		}
+		for _, f := range m.Fields {
+			if !f.Rules.Zero() {
+				return fmt.Errorf("proto: field %s.%s has a rule but no caller sends %s, so nothing would check it", m.Name, f.Name, m.Name)
 			}
 		}
-		for _, svc := range pf.Services {
-			for _, rpc := range svc.RPCs {
-				visit(roots(rpc))
-			}
-		}
-		return seen
 	}
-	sent := reach(func(r RPC) string { return r.RequestType })
-	answered := reach(func(r RPC) string { return r.ResponseType })
+	return nil
+}
+
+func writeOnlyIsSent(pf File) error {
+	sent := pf.reach(func(r RPC) string { return r.RequestType })
+	answered := pf.reach(func(r RPC) string { return r.ResponseType })
 	for _, m := range pf.Messages {
 		if sent[m.Name] || !answered[m.Name] {
 			continue
@@ -905,6 +933,10 @@ func field(f protoreflect.FieldDescriptor) (Field, error) {
 	if binding.GetWriteOnly() && (repeated || f.IsMap() || f.Kind() == protoreflect.MessageKind || f.Kind() == protoreflect.GroupKind) {
 		return Field{}, fmt.Errorf("proto: field %s.%s is write_only but not a single scalar or bytes; a response clears a write_only field and says it was set, which only a single value can", f.Parent().Name(), name)
 	}
+	rules := validate.Of(binding)
+	if err := rulesFit(f, rules); err != nil {
+		return Field{}, fmt.Errorf("proto: field %s.%s %w", f.Parent().Name(), name, err)
+	}
 	return Field{
 		Name:      name,
 		JSONName:  SnakeName(name),
@@ -921,6 +953,7 @@ func field(f protoreflect.FieldDescriptor) (Field, error) {
 		Header:    binding.GetHeader(),
 		Class:     map[scorixpb.Class]string{scorixpb.Class_PII: "pii", scorixpb.Class_SECRET: "secret"}[binding.GetClass()],
 		WriteOnly: binding.GetWriteOnly(),
+		Rules:     rules,
 	}, nil
 }
 

@@ -53,6 +53,7 @@ var tiers = map[string]int{
 	"txtoken":                  library,
 	"pat":                      library,
 	"webhook":                  library,
+	"validate":                 library,
 	"authzen":                  library,
 	"authz/...":                library,
 	"oauth":                    library,
@@ -236,7 +237,7 @@ func TestImportsPointDownOrSideways(t *testing.T) {
 
 var (
 	gui   = []string{"window", "webview", "menu", "native", "app", "internal/driver"}
-	cloud = []string{"server", "kernel", "conf", "observe", "data", "data/page", "redact", "transport/connect", "transport/rest", "transport/mcp", "transport/ws", "transport/cli", "oidc", "worker"}
+	cloud = []string{"server", "kernel", "conf", "observe", "data", "data/page", "redact", "validate", "transport/connect", "transport/rest", "transport/mcp", "transport/ws", "transport/cli", "oidc", "worker"}
 )
 
 func TestTheCloudSidePullsInNoGUI(t *testing.T) {

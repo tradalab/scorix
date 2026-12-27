@@ -38,6 +38,53 @@ message Field {
   // write_only is sent in requests, never present in responses (JSON Schema writeOnly). It
   // takes a scalar or bytes field.
   bool write_only = 3;
+  // The rules below are checked on every request before the handler runs; a call that breaks one is
+  // refused as invalid with each field named. A field left empty passes unless it is required, and
+  // on a repeated field the string rules and min/max hold for every element.
+  //
+  // required refuses an empty string, bytes, list or map, an enum left at 0, and a message or
+  // optional field that is not set. A plain number or bool cannot tell 0 from unset: make it optional.
+  bool required = 4;
+  // min_len and max_len count characters of a string, bytes of a bytes field.
+  int32 min_len = 5;
+  int32 max_len = 6;
+  // pattern is an RE2 expression the string must contain a match of; anchor it with ^ and $.
+  string pattern = 7;
+  // min and max are inclusive. A plain number left out reads as 0, so when they leave 0 out the
+  // field must be sent.
+  optional double min = 8;
+  optional double max = 9;
+  int32 min_items = 10;
+  int32 max_items = 11;
+  Format format = 12;
+  // one_of lists the only strings allowed.
+  repeated string one_of = 13;
+}
+
+// Format is a shape a string must have.
+enum Format {
+  FORMAT_UNSPECIFIED = 0;
+  UUID = 1;
+  EMAIL = 2;
+  // URI is absolute, of any scheme, javascript: included; for a link a browser opens use HTTP_URL.
+  URI = 3;
+  // HTTP_URL is an absolute http or https URL.
+  HTTP_URL = 4;
+  // DATE is YYYY-MM-DD.
+  DATE = 5;
+  // DATE_TIME is RFC 3339, such as 2026-01-31T09:00:00Z.
+  DATE_TIME = 6;
+}
+
+// InvalidRequest is the error detail of a call refused by the rules of Field.
+message InvalidRequest {
+  message Violation {
+    // field is the JSON path, such as items[2].url.
+    string field = 1;
+    string rule = 2;
+    string message = 3;
+  }
+  repeated Violation violations = 1;
 }
 
 // Effect is what an rpc does to the state behind it. An rpc named Get... or List... reads

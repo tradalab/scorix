@@ -1,0 +1,15 @@
+[
+  {"name": "a request that keeps every rule", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED"}, "want": []},
+  {"name": "an empty request names every required field", "in": {}, "want": ["url required", "rank required", "color required"]},
+  {"name": "an empty optional text passes its other rules", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "slug": "", "kind": ""}, "want": []},
+  {"name": "zero is a rank that was sent", "in": {"url": "https://a.vn", "rank": 0, "color": "COLOR_RED"}, "want": ["rank min"]},
+  {"name": "text rules", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "slug": "A", "kind": "secret-club"}, "want": ["slug min_len", "slug pattern", "kind one_of"]},
+  {"name": "length counts characters, not bytes", "in": {"url": "https://a.vn/ăâđêôơưăâđêôơưăâđêôơưăâđ", "rank": 1, "color": "COLOR_RED"}, "want": []},
+  {"name": "a scheme a browser would run", "in": {"url": "javascript:alert(1)", "rank": 1, "color": "COLOR_RED"}, "want": ["url format"]},
+  {"name": "a url with no host", "in": {"url": "https://:80/x", "rank": 1, "color": "COLOR_RED"}, "want": ["url format"]},
+  {"name": "bounds of a number", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "max_clicks": 101}, "want": ["max_clicks max"]},
+  {"name": "below the lower bound", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "max_clicks": -1}, "want": ["max_clicks min"]},
+  {"name": "a list counts its items and checks each one", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "tags": ["ok", "", "x"]}, "want": ["tags max_items", "tags[1] min_len", "tags[2] min_len"]},
+  {"name": "bytes count bytes", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "blob": "AAAAAAA="}, "want": ["blob max_len"]},
+  {"name": "nested messages, lists and maps", "in": {"url": "https://a.vn", "rank": 1, "color": "COLOR_RED", "target": {"id": "x", "next": {"id": "y"}}, "more": [{"id": "6f1c1c1e-0000-4000-8000-000000000000"}, {"id": "z"}], "by_name": {"private-key": {"id": "w"}}}, "want": ["target.id format", "target.next.id format", "more[1].id format", "by_name[*].id format"]}
+]

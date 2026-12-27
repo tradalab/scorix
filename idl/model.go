@@ -1,6 +1,10 @@
 package idl
 
-import "time"
+import (
+	"time"
+
+	"github.com/tradalab/scorix/validate"
+)
 
 // File is one app.proto read into the model every generator works from.
 type File struct {
@@ -58,6 +62,15 @@ type Field struct {
 	Class string
 	// WriteOnly is a field a caller sends and no response carries, (scorix.v1.field) write_only.
 	WriteOnly bool
+	// Rules are what a request must keep, from the field's (scorix.v1.field) option.
+	Rules validate.Rules
+}
+
+// MustBeSent reports whether a request that leaves the field out is refused: it is required, or a
+// plain number, which then reads as 0, whose bounds leave 0 out.
+func (f Field) MustBeSent() bool {
+	low, high := f.Rules.Min, f.Rules.Max
+	return f.Rules.Required || !f.Optional && !f.Repeated && (low != nil && *low > 0 || high != nil && *high < 0)
 }
 
 // HTTP is an rpc's REST route, from its (scorix.v1.http) option.
