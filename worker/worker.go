@@ -219,6 +219,7 @@ func insert(ctx context.Context, s data.Session, table string, now time.Time, ki
 type permanent struct{ error }
 
 func (p permanent) Unwrap() error { return p.error }
+func (permanent) Permanent() bool { return true }
 
 // Permanent marks err as one a retry cannot fix, so the job ends as failed at once; nil
 // stays nil.
