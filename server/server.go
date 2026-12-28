@@ -117,8 +117,15 @@ func (s *Server) bounded(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r, done := slowbody.Guard(w, r, s.opt.BodyStall, streams(r))
 		defer done()
+		defer dropForm(r)
 		h.ServeHTTP(w, r)
 	})
+}
+
+func dropForm(r *http.Request) {
+	if r.MultipartForm != nil {
+		_ = r.MultipartForm.RemoveAll()
+	}
 }
 
 // StreamOptions shapes a Stream mount.
@@ -382,7 +389,9 @@ func (s *Server) handler() http.Handler {
 		if s.ready.draining.Load() && r.ProtoMajor == 1 && r.Header.Get("Upgrade") == "" {
 			w.Header().Set("Connection", "close")
 		}
-		s.mux.ServeHTTP(w, webreq.With(r, s.opt.Trust.View(r)))
+		r = webreq.With(r, s.opt.Trust.View(r))
+		defer dropForm(r)
+		s.mux.ServeHTTP(w, r)
 	})
 	if s.opt.Log == nil {
 		return workload.Capture(seen)
