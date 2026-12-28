@@ -300,7 +300,9 @@ func TestASocketTakesAMessageAsLargeAsItsConnectMux(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn := startCapped(t, kernel.Rule{}, Options{}, c.most).open(t, "Chat")
-			say(t, conn, `{"message":`+quoted(c.size)+`}`)
+			if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"message":`+quoted(c.size)+`}`)); err != nil && c.ok {
+				t.Fatal(err)
+			}
 			_, raw, err := conn.ReadMessage()
 			if ok := err == nil && strings.Contains(string(raw), "ana:xxx"); ok != c.ok {
 				t.Errorf("answered = %v, %.120s %v", ok, raw, err)

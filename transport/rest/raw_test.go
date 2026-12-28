@@ -257,7 +257,9 @@ func TestTheRouteCapWinsOverTheMuxCapAndBelowZeroIsNone(t *testing.T) {
 
 func TestTheTemporaryFilesOfAMultipartUploadAreRemoved(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
 	parse := func(_ http.ResponseWriter, r *http.Request) error {
 		if err := r.ParseMultipartForm(1); err != nil {
 			return err
