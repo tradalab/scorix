@@ -26,7 +26,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	scorixconnect "github.com/tradalab/scorix/transport/connect"
-	"github.com/tradalab/scorix/transport/internal/gate"
 	"github.com/tradalab/scorix/webreq"
 )
 
@@ -37,6 +36,7 @@ const Subprotocol = "scorix.v1"
 const (
 	bearerPrefix = "bearer."
 	flagEnd      = 0b10
+	frameRoom    = 1 << 10
 	writeWait    = 10 * time.Second
 	lingerWait   = 2 * time.Second
 	firstMessage = 10 * time.Second
@@ -46,7 +46,7 @@ const (
 const CloseError = 4000
 
 type Options struct {
-	// Mux holds the streams; a unary rpc is refused, it needs no socket.
+	// Mux holds the streams; a unary rpc is refused, it needs no socket. Its ReadMaxBytes caps a message here too.
 	Mux *scorixconnect.Mux
 	// Origins are the page origins that may connect beside the server's own; any other is refused with 403.
 	Origins []string
@@ -109,6 +109,13 @@ func (h *Handler) leave(s *socket) {
 	delete(h.live, s)
 }
 
+func (h *Handler) limit() int64 {
+	if n := h.opt.Mux.ReadLimit(); n > 0 {
+		return int64(n) + frameRoom
+	}
+	return 0
+}
+
 func (h *Handler) allows(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" || slices.Contains(h.opt.Origins, origin) {
@@ -149,7 +156,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.leave(s)
-	go s.read(kind&connect.StreamTypeClient == 0, time.Now().Add(h.firstWait))
+	go s.read(kind&connect.StreamTypeClient == 0, time.Now().Add(h.firstWait), h.limit())
 	go s.ping(ctx, h.opt.KeepAlive)
 	h.opt.Mux.ServeHTTP(s, asConnect(ctx, r, body))
 	s.finish()
@@ -202,11 +209,11 @@ func (s *socket) shut(code int, why string) {
 	s.cancel()
 }
 
-func (s *socket) read(one bool, firstBy time.Time) {
+func (s *socket) read(one bool, firstBy time.Time, limit int64) {
 	defer close(s.gone)
 	defer s.cancel()
 	defer func() { _ = s.feed.CloseWithError(io.ErrUnexpectedEOF) }()
-	s.conn.SetReadLimit(gate.MaxBody)
+	s.conn.SetReadLimit(limit)
 	done := false
 	extend := func() error {
 		if one && !done {

@@ -38,7 +38,12 @@ type fixture struct {
 
 func start(t *testing.T, rule kernel.Rule, opt Options) *fixture {
 	t.Helper()
-	m, err := scorixconnect.NewMux(scorixconnect.Options{Auth: signedIn, Timeout: 10 * time.Second})
+	return startCapped(t, rule, opt, 0)
+}
+
+func startCapped(t *testing.T, rule kernel.Rule, opt Options, most int) *fixture {
+	t.Helper()
+	m, err := scorixconnect.NewMux(scorixconnect.Options{Auth: signedIn, Timeout: 10 * time.Second, ReadMaxBytes: most})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,5 +286,28 @@ func TestCloseDoesNotWaitForStuckClientsOneByOne(t *testing.T) {
 	f.h.Close()
 	if took := time.Since(began); took > 2*each {
 		t.Errorf("closing %d stuck clients took %v", stuck, took)
+	}
+}
+
+func TestASocketTakesAMessageAsLargeAsItsConnectMux(t *testing.T) {
+	quoted := func(n int) string { return `"` + strings.Repeat("x", n-2) + `"` }
+	for name, c := range map[string]struct {
+		most, size int
+		ok         bool
+	}{
+		"default, at the cap": {0, 4 << 20, true}, "default, past it": {0, 5 << 20, false}, "raised": {8 << 20, 5 << 20, true},
+		"lowered": {100, 101, false}, "none": {-1, 5 << 20, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			conn := startCapped(t, kernel.Rule{}, Options{}, c.most).open(t, "Chat")
+			say(t, conn, `{"message":`+quoted(c.size)+`}`)
+			_, raw, err := conn.ReadMessage()
+			if ok := err == nil && strings.Contains(string(raw), "ana:xxx"); ok != c.ok {
+				t.Errorf("answered = %v, %.120s %v", ok, raw, err)
+			}
+			if c.size == 101 && !strings.Contains(string(raw), "resource_exhausted") {
+				t.Errorf("a message just past the cap ends with %s", raw)
+			}
+		})
 	}
 }

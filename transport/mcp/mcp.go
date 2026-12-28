@@ -63,6 +63,9 @@ type Options struct {
 	// Origins are the browser origins that may call, beside Resource.URL's own; a request with
 	// any other Origin header is refused with 403.
 	Origins []string
+	// MaxBody caps a message in bytes; a larger one gets 413. Zero means 4 MiB, below zero no cap. A message is
+	// read into memory before its caller is known, so raise it with care.
+	MaxBody int64
 }
 
 // Tool describes one rpc to an agent. InputSchema and OutputSchema are JSON Schema.
@@ -173,13 +176,17 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r, bodyDone := slowbody.Until(w, r, time.Now().Add(m.opt.Timeout))
 	defer bodyDone()
-	raw, err := gate.ReadBody(r.Body)
+	raw, err := gate.ReadBody(r, m.opt.MaxBody)
 	if errors.Is(err, slowbody.Err) {
 		reply(w, http.StatusRequestTimeout, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: err.Error()}})
 		return
 	}
+	if big, ok := errors.AsType[gate.TooLarge](err); ok {
+		reply(w, big.HTTPStatus(), response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: big.Error()}})
+		return
+	}
 	if err != nil {
-		reply(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "the message is too large or unreadable"}})
+		reply(w, http.StatusBadRequest, response{JSONRPC: "2.0", Error: &rpcError{Code: codeInvalidRequest, Message: "the message is unreadable: " + err.Error()}})
 		return
 	}
 	var req request

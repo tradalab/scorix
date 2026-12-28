@@ -379,6 +379,9 @@ func (m *Mux) Kind(procedure string) (connect.StreamType, bool) {
 	return kind, ok
 }
 
+// ReadLimit is the cap on one request message, Options.ReadMaxBytes or its default; below zero there is none.
+func (m *Mux) ReadLimit() int { return m.opt.ReadMaxBytes }
+
 // Background says r calls a procedure whose Rule is Background; server.Server asks before shedding.
 func (m *Mux) Background(r *http.Request) bool { return m.background[r.URL.Path] }
 

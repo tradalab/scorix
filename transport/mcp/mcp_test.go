@@ -158,6 +158,16 @@ func TestAnOversizedMessageIsRefusedUnread(t *testing.T) {
 	}
 }
 
+func TestMaxBodyMovesTheCap(t *testing.T) {
+	big := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("x", gate.MaxBody) + `"}}`
+	for limit, want := range map[int64]int{8 << 20: 200, -1: 200, 16: 413} {
+		srv, _ := serve(t, Options{MaxBody: limit}, echo)
+		if code, out := post(t, srv, "ana", big); code != want {
+			t.Errorf("MaxBody %d: %d %v, want %d", limit, code, out, want)
+		}
+	}
+}
+
 func TestListingToolsNeedsACaller(t *testing.T) {
 	srv, _ := serve(t, Options{}, echo)
 	if code, _ := post(t, srv, "", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); code != http.StatusUnauthorized {

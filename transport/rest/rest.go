@@ -50,6 +50,9 @@ type Options struct {
 	Audit kernel.Auditor
 	// Observer sees every call, audited or not; nil sees none.
 	Observer kernel.Observer
+	// MaxBody caps a request body in bytes, unless its Route sets its own; a larger one gets 413.
+	// Zero means 4 MiB, below zero no cap.
+	MaxBody int64
 }
 
 type Mux struct {
@@ -85,6 +88,8 @@ type Route struct {
 	// Headers maps a field name to the request header that fills it.
 	Headers map[string]string
 	Rule    kernel.Rule
+	// MaxBody overrides Options.MaxBody for this route; zero keeps it.
+	MaxBody int64
 }
 
 // Handle serves fn at r. It panics when the same method and path are handled twice, or when
@@ -96,6 +101,40 @@ func Handle[Req, Res any, PReq interface {
 	*Res
 	proto.Message
 }](m *Mux, r Route, fn func(context.Context, *Req) (*Res, error)) {
+	m.serve(r, func(hr *http.Request, r Route) (proto.Message, kernel.Fields, error) {
+		req := PReq(new(Req))
+		return req, kernel.ProtoFields(req), bind(req, r, hr)
+	}, func(ctx context.Context, w http.ResponseWriter, hr *http.Request, msg proto.Message) (bool, error) {
+		run := fn
+		if key := hr.Header.Get("Idempotency-Key"); r.Rule.Replay && key != "" {
+			run = func(ctx context.Context, in *Req) (*Res, error) {
+				return scorixconnect.Replay(ctx, m.opt.Replay, r.Procedure, key, in, fn)
+			}
+		}
+		res, err := run(ctx, (*Req)(msg.(PReq)))
+		if err != nil {
+			return false, err
+		}
+		p, _ := kernel.PrincipalFrom(ctx)
+		if err := r.Rule.PostFilter(ctx, p, m.opt.Policy, PRes(res)); err != nil {
+			return false, err
+		}
+		body, err := Marshal(redact.Response(PRes(res)))
+		if err != nil {
+			return false, err
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(body)
+		return true, nil
+	})
+}
+
+type (
+	reader func(hr *http.Request, r Route) (proto.Message, kernel.Fields, error)
+	runner func(ctx context.Context, w http.ResponseWriter, hr *http.Request, req proto.Message) (replied bool, err error)
+)
+
+func (m *Mux) serve(r Route, read reader, run runner) {
 	if r.Rule.Permission != "" && m.opt.Policy == nil {
 		panic("transport/rest: " + r.Method + " " + r.Path + " needs " + r.Rule.Permission + " and the Mux has no Policy")
 	}
@@ -108,10 +147,14 @@ func Handle[Req, Res any, PReq interface {
 	if len(r.Rule.Rates) > 0 && m.opt.Limiter == nil {
 		panic("transport/rest: " + r.Method + " " + r.Path + " limits its rate and the Mux has no Limiter")
 	}
+	if r.MaxBody == 0 {
+		r.MaxBody = m.opt.MaxBody
+	}
 	m.background[r.Method+" "+r.Path] = r.Rule.Background
 	m.mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, hr *http.Request) {
 		var err error
-		ctx, done := kernel.Observe(kernel.WithVia(hr.Context(), kernel.ViaREST), m.opt.Observer, "rest", kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
+		call := kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous}
+		ctx, done := kernel.Observe(kernel.WithVia(hr.Context(), kernel.ViaREST), m.opt.Observer, "rest", call)
 		defer scorixconnect.Settle(done, &err)
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(ctx, r.Rule.TimeoutOr(m.opt.Timeout))
@@ -119,7 +162,7 @@ func Handle[Req, Res any, PReq interface {
 		by, _ := ctx.Deadline()
 		hr, bodyDone := slowbody.Until(w, hr, by)
 		defer bodyDone()
-		var req PReq
+		var req proto.Message
 		if r.Rule.Audit {
 			defer scorixconnect.Settle(func(err error) {
 				p, _ := kernel.PrincipalFrom(ctx)
@@ -130,70 +173,54 @@ func Handle[Req, Res any, PReq interface {
 				m.opt.Audit(ctx, kernel.Audit{Transport: "rest", Procedure: r.Procedure, Principal: p, Request: clean, Duration: time.Since(start), Err: err})
 			}, &err)
 		}
-		ctx = kernel.WithAddress(ctx, webreq.Of(hr).ClientIP)
-		if err = r.Rule.ThrottleAddress(ctx, m.opt.Limiter, r.Procedure); err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		authed, err := gate.Authenticate(ctx, m.opt.Auth, kernel.Call{Procedure: r.Procedure, Header: hr.Header, Anonymous: r.Anonymous || r.Rule.Anonymous})
-		if err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		ctx = authed
-		req = PReq(new(Req))
-		if err = bind(req, r, hr); err != nil {
-			code := connect.CodeInvalidArgument
-			if errors.Is(err, slowbody.Err) {
-				code = connect.CodeDeadlineExceeded
+		replied := false
+		err = func() error {
+			ctx = kernel.WithAddress(ctx, webreq.Of(hr).ClientIP)
+			if err := r.Rule.ThrottleAddress(ctx, m.opt.Limiter, r.Procedure); err != nil {
+				return err
 			}
-			err = connect.NewError(code, err)
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		ctx = kernel.WithRequest(ctx, kernel.ProtoFields(req))
-		p, _ := kernel.PrincipalFrom(ctx)
-		if err = r.Rule.ThrottleCaller(ctx, m.opt.Limiter, r.Procedure, p); err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		if ctx, err = r.Rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		if err = validate.Message(req); err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		release, err := r.Rule.Hold(ctx, m.opt.InFlight, r.Procedure, p)
-		if err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		defer release()
-		run := fn
-		if key := hr.Header.Get("Idempotency-Key"); r.Rule.Replay && key != "" {
-			run = func(ctx context.Context, in *Req) (*Res, error) {
-				return scorixconnect.Replay(ctx, m.opt.Replay, r.Procedure, key, in, fn)
+			authed, err := gate.Authenticate(ctx, m.opt.Auth, call)
+			if err != nil {
+				return err
 			}
-		}
-		var res *Res
-		res, err = run(ctx, (*Req)(req))
-		if err == nil {
-			err = r.Rule.PostFilter(ctx, p, m.opt.Policy, PRes(res))
-		}
-		if err != nil {
+			ctx = authed
+			var fields kernel.Fields
+			if req, fields, err = read(hr, r); err != nil {
+				return unread(err)
+			}
+			ctx = kernel.WithRequest(ctx, fields)
+			p, _ := kernel.PrincipalFrom(ctx)
+			if err := r.Rule.ThrottleCaller(ctx, m.opt.Limiter, r.Procedure, p); err != nil {
+				return err
+			}
+			if ctx, err = r.Rule.AdmitRequest(ctx, p, m.opt.Policy); err != nil {
+				return err
+			}
+			if err := validate.Message(req); err != nil {
+				return err
+			}
+			release, err := r.Rule.Hold(ctx, m.opt.InFlight, r.Procedure, p)
+			if err != nil {
+				return err
+			}
+			defer release()
+			replied, err = run(ctx, w, hr, req)
+			return err
+		}()
+		if err != nil && !replied {
 			m.opt.WriteError(w, hr, err)
-			return
 		}
-		body, err := Marshal(redact.Response(PRes(res)))
-		if err != nil {
-			m.opt.WriteError(w, hr, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_, _ = w.Write(body)
 	})
+}
+
+func unread(err error) error {
+	code := connect.CodeInvalidArgument
+	if _, big := errors.AsType[gate.TooLarge](err); big {
+		code = connect.CodeResourceExhausted
+	} else if errors.Is(err, slowbody.Err) {
+		code = connect.CodeDeadlineExceeded
+	}
+	return connect.NewError(code, err)
 }
 
 // Background says r calls a route whose Rule is Background; server.Server asks before shedding.
@@ -206,7 +233,7 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) { m.mux.ServeHTT
 
 func bind(msg proto.Message, r Route, hr *http.Request) error {
 	if r.Body == "*" {
-		raw, err := gate.ReadBody(hr.Body)
+		raw, err := gate.ReadBody(hr, r.MaxBody)
 		if err != nil {
 			return err
 		}

@@ -140,7 +140,7 @@ func TestAHeaderFieldComesOnlyFromItsHeaderNeverTheQueryOrBody(t *testing.T) {
 	}
 }
 
-func TestInputThatDoesNotFitIsInvalidArgument(t *testing.T) {
+func TestInputThatDoesNotFitIsRefused(t *testing.T) {
 	get := serve(t, Options{}, Route{Method: "GET", Path: "/things"}, echo)
 	post := serve(t, Options{}, Route{Method: "POST", Path: "/things", Body: "*"}, echo)
 	for name, c := range map[string]struct {
@@ -155,11 +155,12 @@ func TestInputThatDoesNotFitIsInvalidArgument(t *testing.T) {
 		"oversized": {post, "POST", "/things", `{"id":"` + strings.Repeat("x", gate.MaxBody) + `"}`},
 	} {
 		code, body := do(t, c.srv, c.method, c.path, c.body, nil)
-		if code != 400 || !strings.Contains(body, `"code":"invalid_argument"`) {
-			t.Errorf("%s: %d %s, want 400 invalid_argument", name, code, body)
+		status, want := 400, `"code":"invalid_argument"`
+		if name == "oversized" {
+			status, want = 413, `"code":"resource_exhausted","message":"the request body is over 4194304 bytes"`
 		}
-		if name == "oversized" && !strings.Contains(body, "the request body is over") {
-			t.Errorf("oversized: %s, want the size named", body)
+		if code != status || !strings.Contains(body, want) {
+			t.Errorf("%s: %d %s, want %d %s", name, code, body, status, want)
 		}
 	}
 }
