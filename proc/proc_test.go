@@ -166,6 +166,24 @@ func TestAHealthyStrangerIsNotOurChild(t *testing.T) {
 	}
 }
 
+type slowWriter struct{}
+
+func (slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(200 * time.Millisecond)
+	return len(p), nil
+}
+
+func TestTheLastLinesOfADeadChildAreInItsStartError(t *testing.T) {
+	spec := helperSpec(t, "bindfail")
+	spec.Stderr = slowWriter{}
+	spec.Health = func(context.Context) error { return errors.New("not yet") }
+	spec.ReadyTimeout = 10 * time.Second
+	spec.PollInterval = 10 * time.Millisecond
+	if _, err := Start(context.Background(), spec); !PortTaken(err) {
+		t.Errorf("the child said its port was taken, and Start said only: %v", err)
+	}
+}
+
 func TestRestartBudgetThenGiveUp(t *testing.T) {
 	var exits atomic.Int32
 	spec := helperSpec(t, "crash")

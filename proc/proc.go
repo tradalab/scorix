@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -77,20 +78,28 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 	return p, nil
 }
 
+const drainWait = time.Second
+
 func (p *Process) launch(ctx context.Context) (chan error, error) {
 	cmd := exec.Command(p.spec.Path, p.spec.Args...)
 	cmd.Dir = p.spec.Dir
 	cmd.Env = p.spec.Env
 	configureSysProc(cmd)
 
-	if pipe, err := cmd.StdoutPipe(); err == nil {
-		go drainToRing(teeTo(pipe, p.spec.Stdout), p.logs)
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("proc: start %s: %w", p.spec.Path, err)
 	}
-	if pipe, err := cmd.StderrPipe(); err == nil {
-		go drainToRing(teeTo(pipe, p.spec.Stderr), p.logs)
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		_, _ = outR.Close(), outW.Close()
+		return nil, fmt.Errorf("proc: start %s: %w", p.spec.Path, err)
 	}
-
-	if err := cmd.Start(); err != nil {
+	cmd.Stdout, cmd.Stderr = outW, errW
+	err = cmd.Start()
+	_, _ = outW.Close(), errW.Close()
+	if err != nil {
+		_, _ = outR.Close(), errR.Close()
 		return nil, fmt.Errorf("proc: start %s: %w", p.spec.Path, err)
 	}
 
@@ -104,7 +113,23 @@ func (p *Process) launch(ctx context.Context) (chan error, error) {
 	life.attach(cmd)
 
 	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		var wg sync.WaitGroup
+		wg.Go(func() { drainToRing(teeTo(outR, p.spec.Stdout), p.logs) })
+		wg.Go(func() { drainToRing(teeTo(errR, p.spec.Stderr), p.logs) })
+		wg.Wait()
+	}()
+	go func() {
+		werr := cmd.Wait()
+		select {
+		case <-drained:
+		case <-time.After(drainWait):
+		}
+		_, _ = outR.Close(), errR.Close()
+		exited <- werr
+	}()
 
 	if p.spec.Health == nil {
 		return exited, nil
