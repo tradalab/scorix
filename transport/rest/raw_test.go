@@ -269,7 +269,7 @@ func TestTheTemporaryFilesOfAMultipartUploadAreRemoved(t *testing.T) {
 		}
 		return nil
 	}
-	m := rawMux(t, Options{MaxBody: 64 << 20}, Route{Method: "POST", Path: "/raw"}, parse)
+	m := rawMux(t, Options{MaxBody: 64 << 20, Timeout: time.Minute}, Route{Method: "POST", Path: "/raw"}, parse)
 	base := listen(t, m, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := parse(w, r); err != nil {
 			http.Error(w, err.Error(), 500)
