@@ -2,6 +2,8 @@ module github.com/tradalab/scorix/authz/casbin
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/casbin/casbin/v3 v3.12.0
 	github.com/tradalab/scorix v0.49.0

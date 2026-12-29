@@ -2,6 +2,8 @@ module github.com/tradalab/scorix/connector/nats
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require github.com/nats-io/nats.go v1.48.0
 
 require (
