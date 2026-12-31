@@ -347,7 +347,10 @@ protocol BluetoothPluginBase: ScorixPlugin {
     func observe(_ req: BtObserve, reply: Reply<Empty>)
     func disconnect(_ req: BtAddress, reply: Reply<Empty>)
     func bonded(_ req: Empty, reply: Reply<BtDevices>)
+    /// Rejects busy once Receive streams the socket.
     func exchange(_ req: BtLine, reply: Reply<BtLine>)
+    /// Opens or reuses the RFCOMM socket, reads it from then on, and returns the lines read since the last call, waiting up to wait_ms for the first one.
+    func receive(_ req: BtReceive, reply: Reply<BtLines>)
     func hangup(_ req: BtAddress, reply: Reply<Empty>)
 }
 
@@ -364,6 +367,7 @@ extension BluetoothPluginBase {
         case "disconnect": disconnect(BtAddress(json: args), reply: Reply(call) { $0.toJSON() })
         case "bonded": bonded(Empty(json: args), reply: Reply(call) { $0.toJSON() })
         case "exchange": exchange(BtLine(json: args), reply: Reply(call) { $0.toJSON() })
+        case "receive": receive(BtReceive(json: args), reply: Reply(call) { $0.toJSON() })
         case "hangup": hangup(BtAddress(json: args), reply: Reply(call) { $0.toJSON() })
         default: call.reject("no_method", "bluetooth has no method \(method)")
         }
@@ -868,6 +872,26 @@ extension BtLine {
     }
 }
 
+struct BtLines {
+    var lines: [String] = []
+    var dropped: Int = 0
+}
+
+extension BtLines {
+    init(json o: [String: Any]) {
+        self.init()
+        lines = (o["lines"] as? [Any] ?? []).map { $0 as? String ?? "" }
+        dropped = (o["dropped"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "lines": lines,
+            "dropped": dropped,
+        ]
+    }
+}
+
 struct BtObserve {
     var address: String = ""
     var on: Bool = false
@@ -884,6 +908,29 @@ extension BtObserve {
         [
             "address": address,
             "on": on,
+        ]
+    }
+}
+
+struct BtReceive {
+    var address: String = ""
+    var uuid: String = ""
+    var waitMs: Int = 0
+}
+
+extension BtReceive {
+    init(json o: [String: Any]) {
+        self.init()
+        address = o["address"] as? String ?? ""
+        uuid = o["uuid"] as? String ?? ""
+        waitMs = (o["wait_ms"] as? NSNumber)?.intValue ?? 0
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "address": address,
+            "uuid": uuid,
+            "wait_ms": waitMs,
         ]
     }
 }

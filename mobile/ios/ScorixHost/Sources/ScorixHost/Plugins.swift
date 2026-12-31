@@ -504,6 +504,10 @@ final class BluetoothPlugin: NSObject, BluetoothPluginBase, CBCentralManagerDele
         reply.reject("unavailable", "Bluetooth Classic serial is not open to iOS apps")
     }
 
+    func receive(_ req: BtReceive, reply: Reply<BtLines>) {
+        reply.reject("unavailable", "Bluetooth Classic serial is not open to iOS apps")
+    }
+
     func hangup(_ req: BtAddress, reply: Reply<Empty>) {
         reply.reject("unavailable", "Bluetooth Classic serial is not open to iOS apps")
     }

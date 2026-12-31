@@ -410,7 +410,11 @@ service Bluetooth {
   rpc Observe(BtObserve) returns (Empty);
   rpc Disconnect(BtAddress) returns (Empty);
   rpc Bonded(Empty) returns (BtDevices);
+  // Rejects busy once Receive streams the socket.
   rpc Exchange(BtLine) returns (BtLine);
+  // Opens or reuses the RFCOMM socket, reads it from then on, and returns the lines read since
+  // the last call, waiting up to wait_ms for the first one.
+  rpc Receive(BtReceive) returns (BtLines);
   rpc Hangup(BtAddress) returns (Empty);
 }
 
@@ -457,6 +461,19 @@ message BtLine {
   string address = 1;
   string uuid = 2;
   bytes line = 3;
+}
+
+message BtReceive {
+  string address = 1;
+  string uuid = 2;
+  int64 wait_ms = 3;
+}
+
+message BtLines {
+  // Without the line ending, oldest first.
+  repeated string lines = 1;
+  // Lines dropped since the last call because the buffer was full.
+  int64 dropped = 2;
 }
 
 // A foreground service of type connectedDevice under an ongoing notification. While it runs it

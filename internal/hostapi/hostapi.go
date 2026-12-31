@@ -105,9 +105,20 @@ type BtLine struct {
 	Line    []byte `json:"line"`
 }
 
+type BtLines struct {
+	Lines   []string `json:"lines"`
+	Dropped int64    `json:"dropped"`
+}
+
 type BtObserve struct {
 	Address string `json:"address"`
 	On      bool   `json:"on"`
+}
+
+type BtReceive struct {
+	Address string `json:"address"`
+	Uuid    string `json:"uuid"`
+	WaitMs  int64  `json:"wait_ms"`
 }
 
 type BtService struct {
@@ -888,9 +899,19 @@ func (bluetoothPlugin) Bonded(ctx context.Context, req *Empty) (*BtDevices, erro
 	return out, nil
 }
 
+// Rejects busy once Receive streams the socket.
 func (bluetoothPlugin) Exchange(ctx context.Context, req *BtLine) (*BtLine, error) {
 	out := new(BtLine)
 	if err := native.Call(ctx, "bluetooth", "exchange", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Opens or reuses the RFCOMM socket, reads it from then on, and returns the lines read since the last call, waiting up to wait_ms for the first one.
+func (bluetoothPlugin) Receive(ctx context.Context, req *BtReceive) (*BtLines, error) {
+	out := new(BtLines)
+	if err := native.Call(ctx, "bluetooth", "receive", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil

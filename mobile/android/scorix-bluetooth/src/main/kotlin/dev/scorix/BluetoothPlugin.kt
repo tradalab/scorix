@@ -23,13 +23,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 @SuppressLint("MissingPermission")
 internal class BluetoothPlugin : BluetoothPluginBase() {
     private val main = Handler(Looper.getMainLooper())
     private val links = HashMap<String, Link>()
     private val sockets = HashMap<String, Classic>()
+    private val opening = HashMap<String, android.bluetooth.BluetoothSocket>()
+    private val connectLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
     private val io = java.util.concurrent.Executors.newCachedThreadPool()
 
     override fun connect(req: BtAddress, reply: Reply<Empty>) = needConnect(reply.call) { connect(req.address, reply.call) }
@@ -44,8 +50,12 @@ internal class BluetoothPlugin : BluetoothPluginBase() {
 
     override fun exchange(req: BtLine, reply: Reply<BtLine>) = needConnect(reply.call) { exchangeLine(req, reply) }
 
+    override fun receive(req: BtReceive, reply: Reply<BtLines>) = needConnect(reply.call) { receiveLines(req, reply) }
+
     override fun hangup(req: BtAddress, reply: Reply<Empty>) {
-        synchronized(sockets) { sockets.remove(req.address) }?.close()
+        val (connecting, open) = synchronized(sockets) { opening.remove(req.address) to sockets.remove(req.address) }
+        connecting?.runCatching { close() }
+        open?.close()
         reply.resolve(Empty())
     }
 
@@ -119,11 +129,144 @@ internal class BluetoothPlugin : BluetoothPluginBase() {
     private class Classic(val socket: android.bluetooth.BluetoothSocket) {
         val reader = socket.inputStream.bufferedReader()
         val writer = socket.outputStream
+        @Volatile var stream: Stream? = null
+        @Volatile var closed = false
 
         fun close() = try {
+            closed = true
             socket.close()
         } catch (_: java.io.IOException) {
         }
+    }
+
+    private class Stream {
+        val lock = ReentrantLock()
+        val arrived = lock.newCondition()
+        val lines = ArrayDeque<String>()
+        var dropped = 0L
+        var ended: String? = null
+    }
+
+    private class Received(val lines: List<String>, val dropped: Long, val ended: String?)
+
+    private fun startReading(s: Classic): Stream {
+        val st = Stream()
+        s.stream = st
+        io.execute {
+            var why = "the device closed the connection"
+            try {
+                val line = StringBuilder()
+                while (true) {
+                    val ch = s.reader.read()
+                    if (ch < 0) break
+                    if (ch != '\n'.code && line.length < MAX_LINE) {
+                        line.append(ch.toChar())
+                        continue
+                    }
+                    if (ch != '\n'.code) line.append(ch.toChar())
+                    val text = line.toString().trimEnd('\r')
+                    line.setLength(0)
+                    st.lock.withLock {
+                        if (st.lines.size >= MAX_BUFFERED) {
+                            st.lines.removeFirst()
+                            st.dropped++
+                        }
+                        st.lines.addLast(text)
+                        st.arrived.signalAll()
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                why = e.message ?: "connection lost"
+            }
+            st.lock.withLock {
+                st.ended = why
+                st.arrived.signalAll()
+            }
+        }
+        return st
+    }
+
+    private fun openClassic(a: android.bluetooth.BluetoothAdapter, address: String, uuid: UUID, call: PluginCall, cancelled: java.util.concurrent.atomic.AtomicBoolean): Pair<Classic, Boolean>? =
+        synchronized(connectLocks.computeIfAbsent(address) { Any() }) { connectClassic(a, address, uuid, call, cancelled) }
+
+    private fun connectClassic(a: android.bluetooth.BluetoothAdapter, address: String, uuid: UUID, call: PluginCall, cancelled: java.util.concurrent.atomic.AtomicBoolean): Pair<Classic, Boolean>? {
+        if (cancelled.get()) return null
+        synchronized(sockets) { sockets[address] }?.let { return it to true }
+        var opened: android.bluetooth.BluetoothSocket? = null
+        return try {
+            val sock = a.getRemoteDevice(address).createRfcommSocketToServiceRecord(uuid).also { opened = it }
+            synchronized(sockets) { opening[address] = sock }
+            sock.connect()
+            val s = Classic(sock)
+            val wanted = synchronized(sockets) {
+                (opening.remove(address, sock) && !cancelled.get()).also { if (it) sockets[address] = s }
+            }
+            if (!wanted) throw java.io.IOException("hung up while connecting")
+            s to false
+        } catch (e: java.io.IOException) {
+            opened?.runCatching { close() }
+            main.post { call.reject("failed", e.message ?: "could not connect") }
+            null
+        } catch (e: SecurityException) {
+            opened?.runCatching { close() }
+            main.post { call.reject("denied", e.message ?: "the user did not allow nearby devices") }
+            null
+        } catch (e: IllegalArgumentException) {
+            main.post { call.reject("failed", e.message ?: "not a bluetooth address: $address") }
+            null
+        } finally {
+            opened?.let { synchronized(sockets) { opening.remove(address, it) } }
+        }
+    }
+
+    private fun receiveLines(req: BtReceive, reply: Reply<BtLines>) {
+        val call = reply.call
+        val a = adapterOf(call) ?: return
+        val address = req.address
+        val uuid = try {
+            UUID.fromString(req.uuid)
+        } catch (e: IllegalArgumentException) {
+            return call.reject("invalid_request", "not a service uuid: ${req.uuid}")
+        }
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        call.onCancel { cancelled.set(true) }
+        io.execute {
+            for (attempt in 0..1) {
+                if (cancelled.get()) return@execute
+                val (s, kept) = openClassic(a, address, uuid, call, cancelled) ?: return@execute
+                val st = synchronized(s) { s.stream ?: startReading(s) }
+                val got = waitForLines(st, req.waitMs, cancelled) ?: return@execute
+                if (got.ended == null) {
+                    main.post { reply.resolve(BtLines(lines = got.lines, dropped = got.dropped)) }
+                    return@execute
+                }
+                synchronized(sockets) { if (sockets[address] === s) sockets.remove(address) }
+                val hungUp = s.closed
+                s.close()
+                if (got.lines.isNotEmpty() || hungUp) {
+                    main.post { reply.resolve(BtLines(lines = got.lines, dropped = got.dropped)) }
+                    return@execute
+                }
+                if (!kept || attempt == 1) {
+                    main.post { call.reject("failed", got.ended) }
+                    return@execute
+                }
+            }
+        }
+    }
+
+    private fun waitForLines(st: Stream, waitMs: Long, cancelled: java.util.concurrent.atomic.AtomicBoolean): Received? = st.lock.withLock {
+        val deadline = SystemClock.elapsedRealtime() + waitMs
+        while (st.lines.isEmpty() && st.ended == null && !cancelled.get()) {
+            val left = deadline - SystemClock.elapsedRealtime()
+            if (left <= 0) break
+            st.arrived.await(minOf(left, CANCEL_POLL_MS), TimeUnit.MILLISECONDS)
+        }
+        if (cancelled.get()) return@withLock null
+        val out = Received(st.lines.toList(), st.dropped, st.ended)
+        st.lines.clear()
+        st.dropped = 0
+        out
     }
 
     private fun exchangeLine(req: BtLine, reply: Reply<BtLine>) {
@@ -140,26 +283,14 @@ internal class BluetoothPlugin : BluetoothPluginBase() {
         io.execute {
             for (attempt in 0..1) {
                 if (cancelled.get()) return@execute
-                val kept = synchronized(sockets) { sockets[address] }
-                var opened: android.bluetooth.BluetoothSocket? = null
-                val s = kept ?: try {
-                    val sock = a.getRemoteDevice(address).createRfcommSocketToServiceRecord(uuid).also { opened = it }
-                    sock.connect()
-                    Classic(sock).also { synchronized(sockets) { sockets[address] = it } }
-                } catch (e: java.io.IOException) {
-                    opened?.runCatching { close() }
-                    main.post { call.reject("failed", e.message ?: "could not connect") }
-                    return@execute
-                } catch (e: SecurityException) {
-                    opened?.runCatching { close() }
-                    main.post { call.reject("denied", e.message ?: "the user did not allow nearby devices") }
-                    return@execute
-                } catch (e: IllegalArgumentException) {
-                    main.post { call.reject("failed", e.message ?: "not a bluetooth address: $address") }
-                    return@execute
-                }
+                val (s, wasKept) = openClassic(a, address, uuid, call, cancelled) ?: return@execute
+                val kept = if (wasKept) s else null
                 try {
                     synchronized(s) {
+                        if (s.stream != null) {
+                            main.post { call.reject("busy", "$address is streaming to Receive; Hangup before Exchange") }
+                            return@execute
+                        }
                         s.writer.write(line)
                         s.writer.write('\n'.code)
                         s.writer.flush()
@@ -168,7 +299,7 @@ internal class BluetoothPlugin : BluetoothPluginBase() {
                     }
                     return@execute
                 } catch (e: java.io.IOException) {
-                    synchronized(sockets) { sockets.remove(address) }
+                    synchronized(sockets) { if (sockets[address] === s) sockets.remove(address) }
                     s.close()
                     if (kept == null || attempt == 1) {
                         main.post { call.reject("failed", e.message ?: "connection lost") }
@@ -177,6 +308,12 @@ internal class BluetoothPlugin : BluetoothPluginBase() {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_LINE = 4096
+        const val MAX_BUFFERED = 4096
+        const val CANCEL_POLL_MS = 250L
     }
 
     private fun deviceOf(data: Intent): BluetoothDevice? {

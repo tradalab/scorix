@@ -357,7 +357,11 @@ abstract class BluetoothPluginBase : ScorixPlugin {
 
     abstract fun bonded(req: Empty, reply: Reply<BtDevices>)
 
+    /** Rejects busy once Receive streams the socket. */
     abstract fun exchange(req: BtLine, reply: Reply<BtLine>)
+
+    /** Opens or reuses the RFCOMM socket, reads it from then on, and returns the lines read since the last call, waiting up to wait_ms for the first one. */
+    abstract fun receive(req: BtReceive, reply: Reply<BtLines>)
 
     abstract fun hangup(req: BtAddress, reply: Reply<Empty>)
 
@@ -371,6 +375,7 @@ abstract class BluetoothPluginBase : ScorixPlugin {
             "disconnect" -> disconnect(BtAddress.fromJson(args), Reply(call) { it.toJson() })
             "bonded" -> bonded(Empty.fromJson(args), Reply(call) { it.toJson() })
             "exchange" -> exchange(BtLine.fromJson(args), Reply(call) { it.toJson() })
+            "receive" -> receive(BtReceive.fromJson(args), Reply(call) { it.toJson() })
             "hangup" -> hangup(BtAddress.fromJson(args), Reply(call) { it.toJson() })
             else -> call.reject("no_method", "bluetooth has no method $method")
         }
@@ -807,6 +812,22 @@ data class BtLine(
     }
 }
 
+data class BtLines(
+    val lines: List<String> = emptyList(),
+    val dropped: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("lines", JSONArray().apply { lines.forEach { put(it) } })
+        .put("dropped", dropped)
+
+    companion object {
+        fun fromJson(o: JSONObject) = BtLines(
+            lines = o.optJSONArray("lines")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
+            dropped = o.optLong("dropped"),
+        )
+    }
+}
+
 data class BtObserve(
     val address: String = "",
     val on: Boolean = false,
@@ -819,6 +840,25 @@ data class BtObserve(
         fun fromJson(o: JSONObject) = BtObserve(
             address = o.optString("address"),
             on = o.optBoolean("on"),
+        )
+    }
+}
+
+data class BtReceive(
+    val address: String = "",
+    val uuid: String = "",
+    val waitMs: Long = 0L,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("address", address)
+        .put("uuid", uuid)
+        .put("wait_ms", waitMs)
+
+    companion object {
+        fun fromJson(o: JSONObject) = BtReceive(
+            address = o.optString("address"),
+            uuid = o.optString("uuid"),
+            waitMs = o.optLong("wait_ms"),
         )
     }
 }

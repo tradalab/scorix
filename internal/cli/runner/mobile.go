@@ -213,7 +213,7 @@ func mobileSync(ctx context.Context, opt MobileOptions, res *MobileResult) (*Bui
 	if err := copySourceTree(host, hostDst); err != nil {
 		return nil, err
 	}
-	mods, err := appModules(bc.Root, bc.cfg)
+	mods, err := androidAppModules(bc.Root, bc.cfg)
 	if err != nil {
 		return nil, err
 	}

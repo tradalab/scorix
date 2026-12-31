@@ -2,9 +2,15 @@ package runner
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	texttemplate "text/template"
 
@@ -60,8 +66,61 @@ func androidWidgetWarning(mods map[string]bool, cfg *ProjectConfig) string {
 	return "warning: the widget module is on but android.widgets is empty, so the Android app gets no :scorix-widget and every widget call returns no_plugin; add a widget to android.widgets or turn the module off"
 }
 
-func enabledAndroidModules(root string, cfg *ProjectConfig) ([]string, error) {
+var androidModulesByImport = []string{"bluetooth"}
+
+func androidAppModules(root string, cfg *ProjectConfig) (map[string]bool, error) {
 	mods, err := appModules(root, cfg)
+	if err != nil {
+		return nil, err
+	}
+	imported, err := importedModulePackages(root, androidModulesByImport)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range imported {
+		mods[p] = true
+	}
+	return mods, nil
+}
+
+func importedModulePackages(root string, wanted []string) ([]string, error) {
+	seen := map[string]bool{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != root && (skipDirs[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly|parser.ParseComments)
+		if err != nil || ast.IsGenerated(f) {
+			return nil
+		}
+		for _, imp := range f.Imports {
+			ip, _ := strconv.Unquote(imp.Path.Value)
+			if rest, ok := strings.CutPrefix(ip, modulePrefix); ok && slices.Contains(wanted, rest) {
+				seen[rest] = true
+			}
+		}
+		return nil
+	})
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out, err
+}
+
+func enabledAndroidModules(root string, cfg *ProjectConfig) ([]string, error) {
+	mods, err := androidAppModules(root, cfg)
 	if err != nil {
 		return nil, err
 	}

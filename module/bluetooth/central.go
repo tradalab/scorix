@@ -2,8 +2,12 @@ package bluetooth
 
 import (
 	"context"
+	"fmt"
+	"time"
 
+	"github.com/tradalab/scorix/fault"
 	"github.com/tradalab/scorix/internal/hostapi"
+	"github.com/tradalab/scorix/logger"
 )
 
 // Device is a computer the user chose in the system's pairing dialog. Address is what Connect
@@ -79,6 +83,26 @@ func Exchange(ctx context.Context, address, uuid string, line []byte) ([]byte, e
 		return nil, mapErr(err)
 	}
 	return out.Line, nil
+}
+
+// MaxReceiveWait is the longest wait Receive takes.
+const MaxReceiveWait = 5 * time.Minute
+
+// Receive returns the lines a bonded device sent on the RFCOMM service uuid since the last call,
+// without line endings, blocking up to wait for the first; none is no error. Fault codes:
+// invalid_request, denied, off, failed, unavailable. Exchange on the address then rejects busy.
+func Receive(ctx context.Context, address, uuid string, wait time.Duration) ([]string, error) {
+	if wait < 0 || wait > MaxReceiveWait {
+		return nil, fault.New("invalid_request", fmt.Sprintf("wait %v is outside 0 to %v", wait, MaxReceiveWait))
+	}
+	out, err := hostapi.Bluetooth.Receive(ctx, &hostapi.BtReceive{Address: address, Uuid: uuid, WaitMs: wait.Milliseconds()})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if out.Dropped > 0 {
+		logger.Warn("[bluetooth] receive buffer overflowed, oldest lines dropped", "address", address, "dropped", out.Dropped)
+	}
+	return out.Lines, nil
 }
 
 func Hangup(ctx context.Context, address string) error {
