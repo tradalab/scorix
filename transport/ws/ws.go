@@ -116,9 +116,11 @@ func (h *Handler) limit() int64 {
 	return 0
 }
 
-func (h *Handler) allows(r *http.Request) bool {
+func (h *Handler) allows(r *http.Request) bool { return allowedOrigin(h.opt.Origins, r) }
+
+func allowedOrigin(origins []string, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" || slices.Contains(h.opt.Origins, origin) {
+	if origin == "" || slices.Contains(origins, origin) {
 		return true
 	}
 	u, err := url.Parse(origin)

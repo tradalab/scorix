@@ -110,6 +110,11 @@ func linkServer(t *testing.T, rule kernel.Rule, ran *int) (*httptest.Server, *sc
 	mux.Handle("/links", r)
 	mux.Handle("/mcp", m)
 	mux.Handle("/ws/", http.StripPrefix("/ws", h))
+	tunnel, err := NewTunnel(TunnelOptions{Mux: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.Handle("/tunnel", tunnel)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, scorixconnect.Dial(srv.URL, scorixconnect.ConnOptions{})
@@ -134,6 +139,7 @@ func postJSON(t *testing.T, url string, body []byte, key string) (int, []byte) {
 func TestEveryTransportRefusesTheSameBrokenRulesBeforeTheHandler(t *testing.T) {
 	ran := 0
 	srv, conn := linkServer(t, kernel.Rule{}, &ran)
+	tunneled := scorixconnect.Dial(srv.URL, scorixconnect.ConnOptions{HTTPClient: NewClient(srv.URL+"/tunnel", ClientOptions{})})
 	for _, c := range ruleCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			in := &testpb.Link{}
@@ -154,6 +160,13 @@ func TestEveryTransportRefusesTheSameBrokenRulesBeforeTheHandler(t *testing.T) {
 					_, err := scorixconnect.Call[testpb.Link, testpb.Link](t.Context(), conn, "/t.L/Save", in)
 					if len(c.Want) > 0 && connect.CodeOf(err) != connect.CodeInvalidArgument {
 						t.Errorf("connect error = %v", err)
+					}
+					return brief(scorixconnect.Violations(err))
+				},
+				"tunnel": func() []string {
+					_, err := scorixconnect.Call[testpb.Link, testpb.Link](t.Context(), tunneled, "/t.L/Save", in)
+					if len(c.Want) > 0 && connect.CodeOf(err) != connect.CodeInvalidArgument {
+						t.Errorf("tunnel error = %v", err)
 					}
 					return brief(scorixconnect.Violations(err))
 				},
