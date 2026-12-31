@@ -145,6 +145,10 @@ func (s *Server) Stream(pattern string, h http.Handler, opt StreamOptions, outer
 	s.handle(pattern, h)
 }
 
+// Shed holds h to MaxInFlight and CPU shedding as Mount does, for calls that reach it another way,
+// such as through a transport/ws Tunnel.
+func (s *Server) Shed(h http.Handler) http.Handler { return s.shed(h) }
+
 type streamMark struct{}
 
 func (s *Server) capConns(h http.Handler, max int) http.Handler {
