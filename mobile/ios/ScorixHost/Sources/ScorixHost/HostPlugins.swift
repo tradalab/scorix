@@ -777,17 +777,20 @@ extension BiometricStatus {
 
 struct BrowserUrl {
     var url: String = ""
+    var inApp: Bool = false
 }
 
 extension BrowserUrl {
     init(json o: [String: Any]) {
         self.init()
         url = o["url"] as? String ?? ""
+        inApp = o["in_app"] as? Bool ?? false
     }
 
     func toJSON() -> [String: Any] {
         [
             "url": url,
+            "in_app": inApp,
         ]
     }
 }

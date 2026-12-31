@@ -77,7 +77,8 @@ type BiometricStatus struct {
 }
 
 type BrowserUrl struct {
-	Url string `json:"url"`
+	Url   string `json:"url"`
+	InApp bool   `json:"in_app"`
 }
 
 type BtAddress struct {

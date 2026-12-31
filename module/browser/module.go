@@ -59,6 +59,8 @@ func (m *BrowserModule) OnLoad(ctx *module.Context) error {
 
 type OpenUrlRequest struct {
 	URL string `json:"url"`
+	// InApp opens a Custom Tab over the app on Android; elsewhere it changes nothing.
+	InApp bool `json:"inApp,omitempty"`
 }
 
 // Pages may also send the url as a bare string.
@@ -72,12 +74,31 @@ func (r *OpenUrlRequest) UnmarshalJSON(b []byte) error {
 
 // JS: scorix.invoke("mod:browser:OpenUrl", { url: "https://example.com" })
 func (m *BrowserModule) OpenUrl(ctx context.Context, req OpenUrlRequest) error {
+	if req.InApp {
+		return OpenInApp(ctx, req.URL)
+	}
 	return OpenExternal(ctx, req.URL)
 }
 
 // OpenExternal hands url to the OS's default handler when it is absolute http, https or
 // mailto, and refuses anything else, since a file: or app-specific scheme can launch code.
 func OpenExternal(ctx context.Context, url string) error {
+	if err := checkURL(url); err != nil {
+		return err
+	}
+	return openURL(ctx, url)
+}
+
+// OpenInApp is OpenExternal in a Custom Tab over the app on Android, so a sign-in page returns
+// to it without leaving; the default browser opens it when it offers no Custom Tab.
+func OpenInApp(ctx context.Context, url string) error {
+	if err := checkURL(url); err != nil {
+		return err
+	}
+	return openInApp(ctx, url)
+}
+
+func checkURL(url string) error {
 	if url == "" {
 		return fmt.Errorf("url is empty")
 	}
@@ -91,8 +112,7 @@ func OpenExternal(ctx context.Context, url string) error {
 	if !allowedSchemes[parsed.Scheme] {
 		return fmt.Errorf("url scheme %q is not allowed (only http, https, mailto)", parsed.Scheme)
 	}
-
-	return openURL(ctx, url)
+	return nil
 }
 
 func (m *BrowserModule) Capability() string { return "browser" }

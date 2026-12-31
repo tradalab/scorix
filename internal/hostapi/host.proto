@@ -136,6 +136,8 @@ service Browser {
 
 message BrowserUrl {
   string url = 1;
+  // Opens a Custom Tab over the app when the default browser offers one, the browser otherwise.
+  bool in_app = 2;
 }
 
 // @native

@@ -13,7 +13,15 @@ import (
 
 // ACTION_VIEW, so a link another app claims (Play Store, maps) opens in that app.
 func openURL(ctx context.Context, url string) error {
-	_, err := hostapi.Browser.Open(ctx, &hostapi.BrowserUrl{Url: url})
+	return open(ctx, &hostapi.BrowserUrl{Url: url})
+}
+
+func openInApp(ctx context.Context, url string) error {
+	return open(ctx, &hostapi.BrowserUrl{Url: url, InApp: true})
+}
+
+func open(ctx context.Context, req *hostapi.BrowserUrl) error {
+	_, err := hostapi.Browser.Open(ctx, req)
 	if errors.Is(err, native.ErrUnavailable) {
 		return fault.New(fault.CodeUnavailable, "no native host to open the url")
 	}

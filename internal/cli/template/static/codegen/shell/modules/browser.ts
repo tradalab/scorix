@@ -1,6 +1,7 @@
 
 export interface BrowserOpenUrlRequest {
   url?: string;
+  inApp?: boolean;
 }
 
 export interface BrowserPathRequest {

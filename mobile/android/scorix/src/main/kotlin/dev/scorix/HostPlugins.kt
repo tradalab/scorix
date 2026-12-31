@@ -740,13 +740,16 @@ data class BiometricStatus(
 
 data class BrowserUrl(
     val url: String = "",
+    val inApp: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("url", url)
+        .put("in_app", inApp)
 
     companion object {
         fun fromJson(o: JSONObject) = BrowserUrl(
             url = o.optString("url"),
+            inApp = o.optBoolean("in_app"),
         )
     }
 }
