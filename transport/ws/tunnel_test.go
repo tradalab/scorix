@@ -64,6 +64,12 @@ func startTunnelCapped(t *testing.T, opt TunnelOptions, most int) *tunnelFixture
 	scorixconnect.Unary(m, "/t.S/Missing", kernel.Rule{}, func(context.Context, *text) (*text, error) {
 		return nil, fault.New(fault.CodeNotFound, "no such thing")
 	})
+	scorixconnect.Unary(m, "/t.S/Panic", kernel.Rule{}, func(_ context.Context, in *text) (*text, error) {
+		if in.Value == "abort" {
+			panic(http.ErrAbortHandler)
+		}
+		panic("private detail")
+	})
 	scorixconnect.ServerStream(m, "/t.S/Watch", kernel.Rule{}, func(context.Context, *text, func(*text) error) error { return nil })
 	opt.Mux = m
 	f.opt = opt
@@ -449,5 +455,49 @@ func TestAServerThatRepliesPastTheClientCapLosesTheSocket(t *testing.T) {
 	conn := scorixconnect.Dial(srv.URL, scorixconnect.ConnOptions{HTTPClient: c})
 	if _, err := call(t, conn, "Who", ""); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("a reply past the cap = %v", err)
+	}
+}
+
+func TestAPanicFailsItsCallAloneAndTellsTheClientNothingOfIt(t *testing.T) {
+	f := startTunnel(t, TunnelOptions{})
+	for _, how := range []string{"handler", "abort"} {
+		c := f.conn(t, "/tunnel", ClientOptions{}, nil)
+		_, err := call(t, c, "Panic", how)
+		if connect.CodeOf(err) != connect.CodeInternal || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s: %v, want a bare CodeInternal", how, err)
+		}
+		if got, err := call(t, c, "Who", "x"); err != nil || got != "ana:x" {
+			t.Errorf("after %s: %q, %v", how, got, err)
+		}
+	}
+}
+
+func TestACallMaySetNoHeaderThatAProxyInFrontWouldHaveFiltered(t *testing.T) {
+	var user atomic.Value
+	watch := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user.Store(r.Header.Get("X-Remote-User") + "/" + r.Header.Get("X-Actor"))
+			next.ServeHTTP(w, r)
+		})
+	}
+	f := startTunnel(t, TunnelOptions{Headers: []string{"x-actor"}, Shed: watch})
+	for _, name := range []string{"X-Remote-User", "x-remote-user", "X-Forwarded-For", "Cookie"} {
+		c := f.conn(t, "/tunnel", ClientOptions{}, func(_ context.Context, h http.Header) { h[name] = []string{"admin"} })
+		_, err := call(t, c, "Who", "x")
+		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), http.CanonicalHeaderKey(name)) {
+			t.Errorf("a call setting %s = %v, want CodeInvalidArgument naming it", name, err)
+		}
+	}
+	if got := user.Load(); got != nil {
+		t.Fatalf("a refused call reached the handler as %v", got)
+	}
+	up := http.Header{"Authorization": {"Bearer ana"}, "X-Remote-User": {"ana"}}
+	c := f.conn(t, "/tunnel", ClientOptions{Header: up}, func(_ context.Context, h http.Header) {
+		h.Set("X-Actor", "bob")
+		h.Set("Idempotency-Key", "k")
+		h.Set("Traceparent", "00-1-1-00")
+	})
+	if _, err := call(t, c, "Who", "x"); err != nil || user.Load() != "ana/bob" {
+		t.Fatalf("upgrade and named headers: %v, %v", user.Load(), err)
 	}
 }

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +37,11 @@ const (
 	tunnelHeadMax  = 64 << 10
 	tunnelMaxCalls = 64
 )
+
+var callHeaders = []string{
+	"Accept", "Accept-Encoding", "Authorization", "Baggage", "Connect-Protocol-Version", "Connect-Timeout-Ms",
+	"Content-Encoding", "Content-Type", "Idempotency-Key", "Traceparent", "Tracestate", "User-Agent",
+}
 
 var errHeadTooLong = errors.New("transport/ws: a tunnel frame head is too long")
 
@@ -92,6 +99,9 @@ type TunnelOptions struct {
 	Admit func(*http.Request) error
 	// Origins are the page origins that may connect beside the server's own; any other is refused with 403.
 	Origins []string
+	// Headers names what a call may set itself beside Authorization, Idempotency-Key, tracing and
+	// Connect's own; a call naming any other is refused. Never name one a proxy in front vouches for.
+	Headers []string
 	// KeepAlive is how often a ping goes out; a client silent for two of them is gone. Zero means 30s.
 	KeepAlive time.Duration
 	// MaxCalls caps the calls one socket runs at once; one more is answered 429. Zero means 64.
@@ -102,10 +112,11 @@ type TunnelOptions struct {
 }
 
 // Tunnel carries unary Connect calls over one WebSocket each client holds, many at a time, answered
-// by id. A call carries the upgrade request's headers under its own.
+// by id. A call carries the upgrade request's headers under its own, which TunnelOptions.Headers limits.
 type Tunnel struct {
 	opt      TunnelOptions
 	calls    http.Handler
+	settable map[string]bool
 	upgrader websocket.Upgrader
 	mu       sync.Mutex
 	live     map[*tunnelConn]struct{}
@@ -128,7 +139,11 @@ func NewTunnel(opt TunnelOptions) (*Tunnel, error) {
 	if opt.Shed != nil {
 		calls = opt.Shed(calls)
 	}
-	return &Tunnel{opt: opt, calls: calls, live: map[*tunnelConn]struct{}{}, upgrader: websocket.Upgrader{
+	settable := map[string]bool{}
+	for _, name := range slices.Concat(callHeaders, opt.Headers) {
+		settable[http.CanonicalHeaderKey(name)] = true
+	}
+	return &Tunnel{opt: opt, calls: calls, settable: settable, live: map[*tunnelConn]struct{}{}, upgrader: websocket.Upgrader{
 		Subprotocols: []string{TunnelSubprotocol},
 		CheckOrigin:  func(*http.Request) bool { return true },
 	}}, nil
@@ -346,8 +361,17 @@ func (c *tunnelConn) finish(id uint64, stop context.CancelFunc) {
 	stop()
 }
 
-func (c *tunnelConn) serve(ctx context.Context, head tunnelRequest, body []byte) *recorder {
-	w := &recorder{header: http.Header{}}
+func (c *tunnelConn) serve(ctx context.Context, head tunnelRequest, body []byte) (w *recorder) {
+	w = &recorder{header: http.Header{}}
+	defer func() {
+		if p := recover(); p != nil {
+			if p != http.ErrAbortHandler {
+				slog.ErrorContext(ctx, "transport/ws: a tunnel call panicked", "path", head.Path, "panic", p, "stack", string(debug.Stack()))
+			}
+			w = &recorder{header: http.Header{}}
+			w.fail(http.StatusInternalServerError, connect.CodeInternal, "the call failed")
+		}
+	}()
 	kind, known := c.t.opt.Mux.Kind(head.Path)
 	ct := head.Header.Get("Content-Type")
 	switch {
@@ -376,6 +400,11 @@ func (c *tunnelConn) serve(ctx context.Context, head tunnelRequest, body []byte)
 	}
 	r.Header = c.base.Clone()
 	for name, values := range head.Header {
+		name = http.CanonicalHeaderKey(name)
+		if !c.t.settable[name] {
+			w.fail(http.StatusBadRequest, connect.CodeInvalidArgument, "a call may not set "+name+": send it on the upgrade, or name it in TunnelOptions.Headers")
+			return w
+		}
 		r.Header[name] = values
 	}
 	r.RemoteAddr, r.Host, r.ContentLength = c.remote, c.host, int64(len(body))
