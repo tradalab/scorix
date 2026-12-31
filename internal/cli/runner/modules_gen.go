@@ -18,6 +18,7 @@ var builtinModules = map[string]builtinModule{
 	"clipboard":    {"github.com/tradalab/scorix/module/clipboard", "clipboard"},
 	"dialog":       {"github.com/tradalab/scorix/module/dialog", "dialog"},
 	"env":          {"github.com/tradalab/scorix/module/env", "env"},
+	"foreground":   {"github.com/tradalab/scorix/module/foreground", "foreground"},
 	"fs":           {"github.com/tradalab/scorix/module/fs", "fs"},
 	"haptics":      {"github.com/tradalab/scorix/module/haptics", "haptics"},
 	"http":         {"github.com/tradalab/scorix/module/httpfetch", "httpfetch"},

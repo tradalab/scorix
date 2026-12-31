@@ -459,6 +459,45 @@ message BtLine {
   bytes line = 3;
 }
 
+// A foreground service of type connectedDevice under an ongoing notification. While it runs it
+// holds a partial wake lock, a Wi-Fi lock and a multicast lock, so Go keeps reading the network
+// with the screen off. Alert posts an alarm that sounds on a locked phone.
+// @native
+service Foreground {
+  // Asks for the notification permission first on Android 13 and later; rejects denied when
+  // refused, background when Android refuses to start it from the background. Running again
+  // replaces the text.
+  rpc Start(ForegroundNotice) returns (Empty);
+  // Rejects not_running when the service is not running.
+  rpc Update(ForegroundNotice) returns (Empty);
+  rpc Stop(Empty) returns (Empty);
+  rpc Running(Empty) returns (ForegroundState);
+  // On its own high-importance channel with alarm audio and vibration, repeating until seen.
+  // Rejects denied when notifications or the alarm channel are off.
+  rpc Alert(ForegroundAlert) returns (Empty);
+  rpc ClearAlert(ForegroundAlertKey) returns (Empty);
+}
+
+message ForegroundNotice {
+  string title = 1;
+  string text = 2;
+}
+
+message ForegroundState {
+  bool running = 1;
+}
+
+message ForegroundAlert {
+  // Alerting a key still showing changes nothing: a quiet update would stop the alarm sounding.
+  string key = 1;
+  string title = 2;
+  string text = 3;
+}
+
+message ForegroundAlertKey {
+  string key = 1;
+}
+
 // A local notification; a click opens the app on url, or plainly when url is empty.
 // @native
 service Notification {

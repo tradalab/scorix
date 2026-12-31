@@ -27,6 +27,7 @@ import (
 	"github.com/tradalab/scorix/module/clipboard"
 	"github.com/tradalab/scorix/module/dialog"
 	"github.com/tradalab/scorix/module/env"
+	"github.com/tradalab/scorix/module/foreground"
 	"github.com/tradalab/scorix/module/fs"
 	"github.com/tradalab/scorix/module/geolocation"
 	"github.com/tradalab/scorix/module/haptics"
@@ -68,6 +69,7 @@ var Modules = []struct {
 	{"clipboard", "clipboard", reflect.TypeFor[*clipboard.ClipboardModule](), nil},
 	{"dialog", "dialog", reflect.TypeFor[*dialog.DialogModule](), nil},
 	{"env", "env", reflect.TypeFor[*env.EnvModule](), nil},
+	{"foreground", "foreground", reflect.TypeFor[*foreground.Module](), nil},
 	{"fs", "fs", reflect.TypeFor[*fs.FSModule](), nil},
 	{"geolocation", "geolocation", reflect.TypeFor[*geolocation.Module](), nil},
 	{"haptics", "haptics", reflect.TypeFor[*haptics.Module](), nil},

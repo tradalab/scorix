@@ -370,6 +370,35 @@ extension BluetoothPluginBase {
     }
 }
 
+/// The `foreground` plugin, implemented as ForegroundPlugin.
+protocol ForegroundPluginBase: ScorixPlugin {
+    /// Asks for the notification permission first on Android 13 and later; rejects denied when refused, background when Android refuses to start it from the background. Running again replaces the text.
+    func start(_ req: ForegroundNotice, reply: Reply<Empty>)
+    /// Rejects not_running when the service is not running.
+    func update(_ req: ForegroundNotice, reply: Reply<Empty>)
+    func stop(_ req: Empty, reply: Reply<Empty>)
+    func running(_ req: Empty, reply: Reply<ForegroundState>)
+    /// On its own high-importance channel with alarm audio and vibration, repeating until seen. Rejects denied when notifications or the alarm channel are off.
+    func alert(_ req: ForegroundAlert, reply: Reply<Empty>)
+    func clearAlert(_ req: ForegroundAlertKey, reply: Reply<Empty>)
+}
+
+extension ForegroundPluginBase {
+    var name: String { "foreground" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "start": start(ForegroundNotice(json: args), reply: Reply(call) { $0.toJSON() })
+        case "update": update(ForegroundNotice(json: args), reply: Reply(call) { $0.toJSON() })
+        case "stop": stop(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "running": running(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        case "alert": alert(ForegroundAlert(json: args), reply: Reply(call) { $0.toJSON() })
+        case "clearAlert": clearAlert(ForegroundAlertKey(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "foreground has no method \(method)")
+        }
+    }
+}
+
 /// The `notification` plugin, implemented as NotificationPlugin.
 protocol NotificationPluginBase: ScorixPlugin {
     /// Asks for the permission first on Android 13 and later; rejects denied when refused.
@@ -986,6 +1015,83 @@ extension FileRewrite {
         [
             "uri": uri,
             "data": data.base64EncodedString(),
+        ]
+    }
+}
+
+struct ForegroundAlert {
+    var key: String = ""
+    var title: String = ""
+    var text: String = ""
+}
+
+extension ForegroundAlert {
+    init(json o: [String: Any]) {
+        self.init()
+        key = o["key"] as? String ?? ""
+        title = o["title"] as? String ?? ""
+        text = o["text"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "key": key,
+            "title": title,
+            "text": text,
+        ]
+    }
+}
+
+struct ForegroundAlertKey {
+    var key: String = ""
+}
+
+extension ForegroundAlertKey {
+    init(json o: [String: Any]) {
+        self.init()
+        key = o["key"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "key": key,
+        ]
+    }
+}
+
+struct ForegroundNotice {
+    var title: String = ""
+    var text: String = ""
+}
+
+extension ForegroundNotice {
+    init(json o: [String: Any]) {
+        self.init()
+        title = o["title"] as? String ?? ""
+        text = o["text"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "title": title,
+            "text": text,
+        ]
+    }
+}
+
+struct ForegroundState {
+    var running: Bool = false
+}
+
+extension ForegroundState {
+    init(json o: [String: Any]) {
+        self.init()
+        running = o["running"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "running": running,
         ]
     }
 }

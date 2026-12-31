@@ -24,6 +24,21 @@
             ],
             "components": []
         },
+        "scorix-foreground": {
+            "dependencies": [],
+            "permissions": [
+                "android.permission.ACCESS_WIFI_STATE",
+                "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+                "android.permission.CHANGE_WIFI_STATE",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.WAKE_LOCK"
+            ],
+            "components": [
+                "service dev.scorix.ForegroundService"
+            ]
+        },
         "scorix-location": {
             "dependencies": [],
             "permissions": [

@@ -377,6 +377,38 @@ abstract class BluetoothPluginBase : ScorixPlugin {
     }
 }
 
+/** The `foreground` plugin, implemented as ForegroundPlugin. */
+abstract class ForegroundPluginBase : ScorixPlugin {
+    final override val name = "foreground"
+
+    /** Asks for the notification permission first on Android 13 and later; rejects denied when refused, background when Android refuses to start it from the background. Running again replaces the text. */
+    abstract fun start(req: ForegroundNotice, reply: Reply<Empty>)
+
+    /** Rejects not_running when the service is not running. */
+    abstract fun update(req: ForegroundNotice, reply: Reply<Empty>)
+
+    abstract fun stop(req: Empty, reply: Reply<Empty>)
+
+    abstract fun running(req: Empty, reply: Reply<ForegroundState>)
+
+    /** On its own high-importance channel with alarm audio and vibration, repeating until seen. Rejects denied when notifications or the alarm channel are off. */
+    abstract fun alert(req: ForegroundAlert, reply: Reply<Empty>)
+
+    abstract fun clearAlert(req: ForegroundAlertKey, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "start" -> start(ForegroundNotice.fromJson(args), Reply(call) { it.toJson() })
+            "update" -> update(ForegroundNotice.fromJson(args), Reply(call) { it.toJson() })
+            "stop" -> stop(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "running" -> running(Empty.fromJson(args), Reply(call) { it.toJson() })
+            "alert" -> alert(ForegroundAlert.fromJson(args), Reply(call) { it.toJson() })
+            "clearAlert" -> clearAlert(ForegroundAlertKey.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "foreground has no method $method")
+        }
+    }
+}
+
 /** The `notification` plugin, implemented as NotificationPlugin. */
 abstract class NotificationPluginBase : ScorixPlugin {
     final override val name = "notification"
@@ -892,6 +924,67 @@ data class FileRewrite(
         fun fromJson(o: JSONObject) = FileRewrite(
             uri = o.optString("uri"),
             data = if (o.isNull("data")) ByteArray(0) else Base64.decode(o.optString("data"), Base64.DEFAULT),
+        )
+    }
+}
+
+data class ForegroundAlert(
+    val key: String = "",
+    val title: String = "",
+    val text: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("key", key)
+        .put("title", title)
+        .put("text", text)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ForegroundAlert(
+            key = o.optString("key"),
+            title = o.optString("title"),
+            text = o.optString("text"),
+        )
+    }
+}
+
+data class ForegroundAlertKey(
+    val key: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("key", key)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ForegroundAlertKey(
+            key = o.optString("key"),
+        )
+    }
+}
+
+data class ForegroundNotice(
+    val title: String = "",
+    val text: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("title", title)
+        .put("text", text)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ForegroundNotice(
+            title = o.optString("title"),
+            text = o.optString("text"),
+        )
+    }
+}
+
+data class ForegroundState(
+    val running: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("running", running)
+
+    companion object {
+        fun fromJson(o: JSONObject) = ForegroundState(
+            running = o.optBoolean("running"),
         )
     }
 }

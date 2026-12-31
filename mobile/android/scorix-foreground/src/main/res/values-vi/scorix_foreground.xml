@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scorix_foreground_channel">Đang chạy nền</string>
+    <string name="scorix_foreground_alarm_channel">Cảnh báo</string>
+</resources>

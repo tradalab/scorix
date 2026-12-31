@@ -143,6 +143,25 @@ type FileRewrite struct {
 	Data []byte `json:"data"`
 }
 
+type ForegroundAlert struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+type ForegroundAlertKey struct {
+	Key string `json:"key"`
+}
+
+type ForegroundNotice struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+type ForegroundState struct {
+	Running bool `json:"running"`
+}
+
 type HapticStyle struct {
 	Kind  string `json:"kind"`
 	Style string `json:"style"`
@@ -880,6 +899,61 @@ func (bluetoothPlugin) Exchange(ctx context.Context, req *BtLine) (*BtLine, erro
 func (bluetoothPlugin) Hangup(ctx context.Context, req *BtAddress) (*Empty, error) {
 	out := new(Empty)
 	if err := native.Call(ctx, "bluetooth", "hangup", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var Foreground foregroundPlugin
+
+type foregroundPlugin struct{}
+
+// Asks for the notification permission first on Android 13 and later; rejects denied when refused, background when Android refuses to start it from the background. Running again replaces the text.
+func (foregroundPlugin) Start(ctx context.Context, req *ForegroundNotice) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "foreground", "start", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Rejects not_running when the service is not running.
+func (foregroundPlugin) Update(ctx context.Context, req *ForegroundNotice) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "foreground", "update", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (foregroundPlugin) Stop(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "foreground", "stop", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (foregroundPlugin) Running(ctx context.Context, req *Empty) (*ForegroundState, error) {
+	out := new(ForegroundState)
+	if err := native.Call(ctx, "foreground", "running", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// On its own high-importance channel with alarm audio and vibration, repeating until seen. Rejects denied when notifications or the alarm channel are off.
+func (foregroundPlugin) Alert(ctx context.Context, req *ForegroundAlert) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "foreground", "alert", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (foregroundPlugin) ClearAlert(ctx context.Context, req *ForegroundAlertKey) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "foreground", "clearAlert", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil
