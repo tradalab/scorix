@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/cedar-policy/cedar-go v1.9.4
-	github.com/tradalab/scorix v0.49.0
+	github.com/tradalab/scorix v0.50.0
 )
 
 require (

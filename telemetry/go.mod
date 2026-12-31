@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	connectrpc.com/connect v1.21.1
 	github.com/prometheus/client_golang v1.24.1
-	github.com/tradalab/scorix v0.49.0
+	github.com/tradalab/scorix v0.50.0
 	go.opentelemetry.io/contrib/instrumentation/runtime v0.72.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0

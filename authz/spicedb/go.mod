@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/authzed/authzed-go v1.11.0
-	github.com/tradalab/scorix v0.49.0
+	github.com/tradalab/scorix v0.50.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa
 	google.golang.org/grpc v1.83.1
 	google.golang.org/protobuf v1.36.11

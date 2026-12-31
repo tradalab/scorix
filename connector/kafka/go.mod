@@ -5,7 +5,7 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	github.com/tradalab/scorix v0.49.0
+	github.com/tradalab/scorix v0.50.0
 	github.com/twmb/franz-go v1.21.6
 	github.com/twmb/franz-go/pkg/kmsg v1.13.1
 	google.golang.org/protobuf v1.36.11
