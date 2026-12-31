@@ -14,6 +14,7 @@ var builtinModules = map[string]builtinModule{
 	"appupdate":    {"github.com/tradalab/scorix/module/appupdate", "appupdate"},
 	"audio":        {"github.com/tradalab/scorix/module/audio", "audio"},
 	"biometric":    {"github.com/tradalab/scorix/module/biometric", "biometric"},
+	"googlesignin": {"github.com/tradalab/scorix/module/googlesignin", "googlesignin"},
 	"browser":      {"github.com/tradalab/scorix/module/browser", "browser"},
 	"clipboard":    {"github.com/tradalab/scorix/module/clipboard", "clipboard"},
 	"dialog":       {"github.com/tradalab/scorix/module/dialog", "dialog"},

@@ -94,6 +94,7 @@ func TestAndroidModulesFollowScorixYaml(t *testing.T) {
 		{map[string]bool{"widget": true}, &ProjectConfig{}, nil},
 		{map[string]bool{"widget": true, "geolocation": true, "bluetooth": true}, &ProjectConfig{Android: &AndroidConfig{Widgets: []AndroidWidget{{ID: "today"}}}}, []string{"scorix-bluetooth", "scorix-location", "scorix-widget"}},
 		{map[string]bool{"foreground": true}, nil, []string{"scorix-foreground"}},
+		{map[string]bool{"googlesignin": true}, nil, []string{"scorix-googlesignin"}},
 		{map[string]bool{"review": true}, nil, []string{"scorix-play"}},
 		{map[string]bool{"appupdate": true}, nil, []string{"scorix-play"}},
 		{map[string]bool{"notification": true, "biometric": true, "scanner": true}, &ProjectConfig{Android: &AndroidConfig{BackgroundRefresh: true}}, []string{"scorix-biometric", "scorix-notification", "scorix-scanner", "scorix-work"}},

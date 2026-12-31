@@ -497,6 +497,26 @@ extension CapturePluginBase {
     }
 }
 
+/// The `googleSignIn` plugin, implemented as GoogleSignInPlugin.
+protocol GoogleSignInPluginBase: ScorixPlugin {
+    /// Rejects canceled when the person closes the sheet, no_credential when no Google account can be offered (with auto, none chosen before), unavailable without Play services, failed else.
+    func signIn(_ req: GoogleSignInRequest, reply: Reply<GoogleCredential>)
+    /// Forgets the account chosen, so the next auto sign-in shows nothing.
+    func signOut(_ req: Empty, reply: Reply<Empty>)
+}
+
+extension GoogleSignInPluginBase {
+    var name: String { "googleSignIn" }
+
+    func call(method: String, args: [String: Any], call: PluginCall) {
+        switch method {
+        case "signIn": signIn(GoogleSignInRequest(json: args), reply: Reply(call) { $0.toJSON() })
+        case "signOut": signOut(Empty(json: args), reply: Reply(call) { $0.toJSON() })
+        default: call.reject("no_method", "googleSignIn has no method \(method)")
+        }
+    }
+}
+
 struct AppLocale {
     var language: String = ""
     var supported: Bool = false
@@ -1139,6 +1159,52 @@ extension ForegroundState {
     func toJSON() -> [String: Any] {
         [
             "running": running,
+        ]
+    }
+}
+
+struct GoogleCredential {
+    var idToken: String = ""
+    var email: String = ""
+    var displayName: String = ""
+}
+
+extension GoogleCredential {
+    init(json o: [String: Any]) {
+        self.init()
+        idToken = o["id_token"] as? String ?? ""
+        email = o["email"] as? String ?? ""
+        displayName = o["display_name"] as? String ?? ""
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "id_token": idToken,
+            "email": email,
+            "display_name": displayName,
+        ]
+    }
+}
+
+struct GoogleSignInRequest {
+    var serverClientId: String = ""
+    var nonce: String = ""
+    var auto: Bool = false
+}
+
+extension GoogleSignInRequest {
+    init(json o: [String: Any]) {
+        self.init()
+        serverClientId = o["server_client_id"] as? String ?? ""
+        nonce = o["nonce"] as? String ?? ""
+        auto = o["auto"] as? Bool ?? false
+    }
+
+    func toJSON() -> [String: Any] {
+        [
+            "server_client_id": serverClientId,
+            "nonce": nonce,
+            "auto": auto,
         ]
     }
 }

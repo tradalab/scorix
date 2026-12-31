@@ -26,6 +26,7 @@ type androidModuleUse struct {
 
 var androidModules = map[string]func(androidModuleUse) bool{
 	"scorix-biometric":    func(u androidModuleUse) bool { return u.Mods["biometric"] },
+	"scorix-googlesignin": func(u androidModuleUse) bool { return u.Mods["googlesignin"] },
 	"scorix-bluetooth":    func(u androidModuleUse) bool { return u.Mods["bluetooth"] },
 	"scorix-foreground":   func(u androidModuleUse) bool { return u.Mods["foreground"] },
 	"scorix-location":     func(u androidModuleUse) bool { return u.Mods["geolocation"] },

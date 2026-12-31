@@ -509,6 +509,25 @@ abstract class CapturePluginBase : ScorixPlugin {
     }
 }
 
+/** The `googleSignIn` plugin, implemented as GoogleSignInPlugin. */
+abstract class GoogleSignInPluginBase : ScorixPlugin {
+    final override val name = "googleSignIn"
+
+    /** Rejects canceled when the person closes the sheet, no_credential when no Google account can be offered (with auto, none chosen before), unavailable without Play services, failed else. */
+    abstract fun signIn(req: GoogleSignInRequest, reply: Reply<GoogleCredential>)
+
+    /** Forgets the account chosen, so the next auto sign-in shows nothing. */
+    abstract fun signOut(req: Empty, reply: Reply<Empty>)
+
+    final override fun call(method: String, args: JSONObject, call: PluginCall) {
+        when (method) {
+            "signIn" -> signIn(GoogleSignInRequest.fromJson(args), Reply(call) { it.toJson() })
+            "signOut" -> signOut(Empty.fromJson(args), Reply(call) { it.toJson() })
+            else -> call.reject("no_method", "googleSignIn has no method $method")
+        }
+    }
+}
+
 data class AppLocale(
     val language: String = "",
     val supported: Boolean = false,
@@ -1025,6 +1044,44 @@ data class ForegroundState(
     companion object {
         fun fromJson(o: JSONObject) = ForegroundState(
             running = o.optBoolean("running"),
+        )
+    }
+}
+
+data class GoogleCredential(
+    val idToken: String = "",
+    val email: String = "",
+    val displayName: String = "",
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id_token", idToken)
+        .put("email", email)
+        .put("display_name", displayName)
+
+    companion object {
+        fun fromJson(o: JSONObject) = GoogleCredential(
+            idToken = o.optString("id_token"),
+            email = o.optString("email"),
+            displayName = o.optString("display_name"),
+        )
+    }
+}
+
+data class GoogleSignInRequest(
+    val serverClientId: String = "",
+    val nonce: String = "",
+    val auto: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("server_client_id", serverClientId)
+        .put("nonce", nonce)
+        .put("auto", auto)
+
+    companion object {
+        fun fromJson(o: JSONObject) = GoogleSignInRequest(
+            serverClientId = o.optString("server_client_id"),
+            nonce = o.optString("nonce"),
+            auto = o.optBoolean("auto"),
         )
     }
 }

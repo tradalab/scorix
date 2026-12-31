@@ -666,3 +666,28 @@ service Capture {
 message PageImage {
   bytes png = 1;
 }
+
+// Google's own account sheet from Credential Manager (androidx.credentials, googleid). The ID
+// token is minted for server_client_id, a web client in the Google Cloud project that lists this
+// app's package and signing key as an Android client.
+// @native
+service GoogleSignIn {
+  // Rejects canceled when the person closes the sheet, no_credential when no Google account can
+  // be offered (with auto, none chosen before), unavailable without Play services, failed else.
+  rpc SignIn(GoogleSignInRequest) returns (GoogleCredential);
+  // Forgets the account chosen, so the next auto sign-in shows nothing.
+  rpc SignOut(Empty) returns (Empty);
+}
+
+message GoogleSignInRequest {
+  string server_client_id = 1;
+  string nonce = 2;
+  // The quiet kind: only accounts chosen before, picked without a tap when there is one.
+  bool auto = 3;
+}
+
+message GoogleCredential {
+  string id_token = 1;
+  string email = 2;
+  string display_name = 3;
+}

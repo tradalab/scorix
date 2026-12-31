@@ -30,6 +30,7 @@ import (
 	"github.com/tradalab/scorix/module/foreground"
 	"github.com/tradalab/scorix/module/fs"
 	"github.com/tradalab/scorix/module/geolocation"
+	"github.com/tradalab/scorix/module/googlesignin"
 	"github.com/tradalab/scorix/module/haptics"
 	"github.com/tradalab/scorix/module/httpfetch"
 	"github.com/tradalab/scorix/module/link"
@@ -72,6 +73,7 @@ var Modules = []struct {
 	{"foreground", "foreground", reflect.TypeFor[*foreground.Module](), nil},
 	{"fs", "fs", reflect.TypeFor[*fs.FSModule](), nil},
 	{"geolocation", "geolocation", reflect.TypeFor[*geolocation.Module](), nil},
+	{"googlesignin", "googlesignin", reflect.TypeFor[*googlesignin.Module](), nil},
 	{"haptics", "haptics", reflect.TypeFor[*haptics.Module](), nil},
 	{"httpfetch", "http", reflect.TypeFor[*httpfetch.HTTPModule](), nil},
 	{"link", "link", reflect.TypeFor[*link.Module](), []Event{

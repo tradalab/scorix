@@ -173,6 +173,18 @@ type ForegroundState struct {
 	Running bool `json:"running"`
 }
 
+type GoogleCredential struct {
+	IdToken     string `json:"id_token"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+}
+
+type GoogleSignInRequest struct {
+	ServerClientId string `json:"server_client_id"`
+	Nonce          string `json:"nonce"`
+	Auto           bool   `json:"auto"`
+}
+
 type HapticStyle struct {
 	Kind  string `json:"kind"`
 	Style string `json:"style"`
@@ -1107,6 +1119,28 @@ type capturePlugin struct{}
 func (capturePlugin) Page(ctx context.Context, req *Empty) (*PageImage, error) {
 	out := new(PageImage)
 	if err := native.Call(ctx, "capture", "page", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+var GoogleSignIn googleSignInPlugin
+
+type googleSignInPlugin struct{}
+
+// Rejects canceled when the person closes the sheet, no_credential when no Google account can be offered (with auto, none chosen before), unavailable without Play services, failed else.
+func (googleSignInPlugin) SignIn(ctx context.Context, req *GoogleSignInRequest) (*GoogleCredential, error) {
+	out := new(GoogleCredential)
+	if err := native.Call(ctx, "googleSignIn", "signIn", req, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Forgets the account chosen, so the next auto sign-in shows nothing.
+func (googleSignInPlugin) SignOut(ctx context.Context, req *Empty) (*Empty, error) {
+	out := new(Empty)
+	if err := native.Call(ctx, "googleSignIn", "signOut", req, out); err != nil {
 		return nil, err
 	}
 	return out, nil
